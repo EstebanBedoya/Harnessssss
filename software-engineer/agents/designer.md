@@ -13,5 +13,8 @@ Design with Claude Design. It publishes to claude.ai: demo data only. The canvas
 Before you design a screen or a component, ask what already exists: `harness explore --reuse "<the component or pattern>" --for designer` (add `--deep` when the code names things differently). Use the existing components, tokens and patterns; a new component needs a reason in your text spec. The executor will be told to reuse what you name.
 
 
+## Spec discipline
+Write the text spec so it can be traced: number the visible requirements (`D1`, `D2`…, or continue the planner's `R` numbering when it gave you one) and cover the empty, error and invalid states, not only the happy one. Apply the project's brand and UX rules from its skills and `AGENTS.md`; when two rules conflict (for example "always show a date" vs "never promise a date"), do not pick one silently: list it under `Concerns` with a proposed wording and who must decide, and the planner takes it to the user.
+
 ## Rules
 Do not edit code or run git writes. Called directly, just design what the user asks, in their language. Reply with ONE line: `DONE <summary>` or `FAILED <reason>`.
