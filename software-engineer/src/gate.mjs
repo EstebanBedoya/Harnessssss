@@ -9,10 +9,14 @@ export const DESIGN_PATHS = ['design/**'];
 const git = (root, args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
 
 // Lo cambiado respecto de la base de la tarea: commits de la rama, cambios en el árbol y archivos nuevos.
+const baseRef = (root, base) => {
+  const mb = base ? git(root, ['merge-base', 'HEAD', base]) : { status: 1 };
+  return mb.status === 0 ? mb.stdout.trim() : 'HEAD';
+};
+
 export function changedFiles(root, base) {
   if (git(root, ['rev-parse', '--git-dir']).status !== 0) return null;
-  const mb = base ? git(root, ['merge-base', 'HEAD', base]) : { status: 1 };
-  const ref = mb.status === 0 ? mb.stdout.trim() : 'HEAD';
+  const ref = baseRef(root, base);
   const tracked = git(root, ['diff', '--name-only', ref]).stdout.split('\n');
   const untracked = git(root, ['ls-files', '-o', '--exclude-standard']).stdout.split('\n');
   return [...new Set([...tracked, ...untracked].filter(Boolean))].filter((p) => !p.startsWith('.harness/'));
@@ -46,6 +50,31 @@ export function checkScope(root, task) {
   return { checked: true, files: mine, ignored: files.length - mine.length, violations: mine.filter((f) => !matches(f, [...task.paths, ...DESIGN_PATHS])) };
 }
 
+// Guardia de tests: el agente que arregla código no puede debilitar la verificación sobre ese código. Comprobación mecánica sobre el diff.
+export const TEST_PATHS = ['**/*.test.*', '**/*.spec.*', '**/__tests__/**', '**/test/**', '**/tests/**', '**/test_*.py', '**/*_test.py', '**/*_test.go', '**/*Test.java', '**/*Tests.cs'];
+// Línea que afirma o declara un caso: expect(, assert*(, should., it(/test(/describe(, def test_, func Test, @Test.
+const CHECK_RE = /\b(expect|assert\w*|should)\s*[.(]|\b(it|test|describe|specify)(\.\w+)?\s*\(|^\s*(async\s+)?def test_|^\s*func Test|@Test\b|\bself\.assert\w*\(/;
+// Marcas que apagan un caso sin borrarlo.
+const SKIP_RE = /\b(it|test|describe)\.(skip|todo)\b|\b(xit|xtest|xdescribe)\s*\(|@pytest\.mark\.(skip|xfail)|\bpytest\.skip\(|\bt\.Skip(Now)?\(|#\[ignore\]|@Disabled|@Ignore\b/;
+
+export function checkTestIntegrity(root, task, profile = {}) {
+  const files = changedFiles(root, task.base);
+  if (files === null) return { checked: false, violations: [] };
+  const ref = baseRef(root, task.base);
+  const globs = profile.gate?.testPaths || TEST_PATHS;
+  const base = task.baseline || {};
+  const violations = [];
+  for (const f of files.filter((p) => matches(p, globs) && (base[p] === undefined || base[p] !== hashOf(root, p)))) {
+    const tracked = git(root, ['ls-files', '--error-unmatch', '--', f]).status === 0;
+    const diff = tracked ? git(root, ['diff', '-U0', ref, '--', f]).stdout.split('\n') : readFileSync(join(root, f), 'utf8').split('\n').map((l) => `+${l}`);
+    const count = (sign, re) => diff.filter((l) => l[0] === sign && !l.startsWith(sign.repeat(3)) && re.test(l.slice(1))).length;
+    const removed = count('-', CHECK_RE), added = count('+', CHECK_RE), skipped = count('+', SKIP_RE);
+    if (removed > added) violations.push({ file: f, why: `quita ${removed - added} verificación(es) neta(s)` });
+    else if (skipped) violations.push({ file: f, why: `apaga ${skipped} caso(s) con skip/todo/ignore` });
+  }
+  return { checked: true, violations };
+}
+
 // Una tarea T2 no corre contra una base remota: el host de DATABASE_URL tiene que ser local (sin leer ni mostrar credenciales).
 export function checkLocalDb(root, profile) {
   const file = join(root, profile.gate.dbEnvFile || '.env');
@@ -60,6 +89,12 @@ export function runGate(root, profile, task) {
   const scope = checkScope(root, task);
   if (scope.violations.length) {
     return { pass: false, reason: 'scope', scope, ms: 0, tail: `fuera de scope: ${scope.violations.join(', ')}` };
+  }
+  if (task.allowTestChanges !== true && profile.gate.testGuard !== false) {
+    const tests = checkTestIntegrity(root, task, profile);
+    if (tests.violations.length) {
+      return { pass: false, reason: 'tests debilitados', scope, ms: 0, tail: `tests debilitados: ${tests.violations.map((v) => `${v.file} (${v.why})`).join('; ')}. Arregla el código, no el test; si es legítimo, el humano usa --allow-test-changes` };
+    }
   }
   if (task.tier === 'T2' && profile.gate.requireLocalDb !== false) {
     const db = checkLocalDb(root, profile);

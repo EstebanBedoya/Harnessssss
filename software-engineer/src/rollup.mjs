@@ -127,3 +127,41 @@ export function compareMd(rows) {
   L.push('', `Promedios por tarea cerrada. Costos estimados: pi usa el costo que reporta el proveedor; Codex, la tabla de precios de defaults.mjs. ${small ? `Ojo: ${small} grupo(s) con menos de 5 tareas, aún no concluyente.` : ''}`);
   return L.join('\n') + '\n';
 }
+
+// Calidad por tier a partir de lo que el harness ya registra (tasks.toon y gates.toon): cero tokens, sin cambiar el esquema.
+// Tareas que ya salieron de "propuesta": las que nunca se aprobaron no dicen nada de calidad.
+// gate_first_pct: el primer gate de la tarea pasó. clean_pct: cerradas sin fallo del executor, gate rojo, rechazo de QA ni reintento humano.
+// rework: gate rojo + rechazos por tarea. guard/scope: veces que el gate frenó tests debilitados o archivos fuera de scope.
+export function qualityStats(tasks, gates = []) {
+  const started = tasks.filter((t) => !['proposed', 'cancelled'].includes(t.status));
+  const byTier = new Map();
+  for (const t of started) byTier.set(t.tier, [...(byTier.get(t.tier) || []), t]);
+  const num = (t, k) => Number(t[k]) || 0;
+  const pct = (n, d) => (d ? Math.round((100 * n) / d) : null);
+  const gatesOf = (id) => gates.filter((g) => g.task === id).sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  return [...byTier].map(([tier, a]) => {
+    const done = a.filter((t) => t.status === 'done');
+    const gated = a.filter((t) => gatesOf(t.task)[0]);
+    const mine = new Set(a.map((t) => t.task));
+    const hit = (reason) => gates.filter((g) => mine.has(g.task) && g.reason === reason).length;
+    return {
+      tier, tasks: a.length, done: done.length,
+      blocked_pct: pct(a.filter((t) => t.status === 'blocked').length, a.length),
+      gate_first_pct: pct(gated.filter((t) => gatesOf(t.task)[0].pass === 'pass').length, gated.length),
+      clean_pct: pct(done.filter((t) => !num(t, 'exec_failed') && !num(t, 'gate_fail') && !num(t, 'rejections') && !num(t, 'human_retries')).length, done.length),
+      rework: a.length ? Number((a.reduce((s, t) => s + num(t, 'gate_fail') + num(t, 'rejections'), 0) / a.length).toFixed(2)) : 0,
+      test_guard: hit('tests debilitados'), scope: hit('scope'),
+    };
+  }).sort((x, y) => x.tier.localeCompare(y.tier));
+}
+
+export function qualityMd(rows) {
+  if (!rows.length) return 'Sin tareas aprobadas todavía.\n';
+  const H = ['tier', 'tareas', 'cerradas', 'bloqueadas %', 'gate a la 1ª %', 'limpias %', 'retrabajo/tarea', 'tests debilitados', 'fuera de scope'];
+  const v = (x) => (x === null ? '—' : x);
+  const L = [`| ${H.join(' | ')} |`, `|${H.map(() => '---').join('|')}|`];
+  for (const r of rows) L.push(`| ${[r.tier, r.tasks, r.done, v(r.blocked_pct), v(r.gate_first_pct), v(r.clean_pct), r.rework, r.test_guard, r.scope].join(' | ')} |`);
+  const small = rows.filter((r) => r.tasks < 5).length;
+  L.push('', 'Gate a la 1ª: el primer gate de la tarea pasó. Limpias: cerradas sin fallo del executor, gate rojo, rechazo de QA ni reintento humano. Retrabajo: gate rojo + rechazos por tarea. Lo ideal: gate a la 1ª y limpias suben, retrabajo y bloqueadas bajan.', `${small ? `Ojo: ${small} tier(s) con menos de 5 tareas, aún no concluyente.` : ''}`);
+  return L.join('\n').trimEnd() + '\n';
+}

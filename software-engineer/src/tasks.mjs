@@ -1,22 +1,25 @@
 import { classify } from './classify.mjs';
 import { route } from './router.mjs';
+import { planRel } from './plan.mjs';
 import { loadBacklog, saveBacklog } from './store.mjs';
 
 const now = () => new Date().toISOString();
 const keys = (id) => ({
-  plan: `harness/${id}/plan`,
+  planFile: planRel(id), // fuente de verdad del plan (archivo)
+  plan: `harness/${id}/plan`, // puntero + resumen en Engram, para recordarlo entre sesiones
   design: `harness/${id}/design`,
   impl: `harness/${id}/impl-report`,
   review: `harness/${id}/review`,
 });
 
-export function addTask(root, profile, { id, title, category, paths = [] }) {
+export function addTask(root, profile, { id, title, category, paths = [], allowTestChanges = false }) {
   const b = loadBacklog(root);
   if (b.tasks[id]) throw new Error(`la tarea ${id} ya existe`);
   const c = classify(profile, category, paths);
   if (!c.ok) throw new Error(c.errors.join('; '));
   b.tasks[id] = {
     id, title, category, paths, tier: c.tier, ui: c.ui, commit: c.commit, branch: `${c.branch}${id}`, base: c.base,
+    ...(allowTestChanges ? { allowTestChanges: true } : {}), // decisión humana: la tarea puede quitar o cambiar tests existentes
     status: 'proposed', attempts: 0, designed: false, visualDone: false, executor: null, gate: null,
     history: [{ ts: now(), event: 'added' }],
   };
