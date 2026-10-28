@@ -1,0 +1,55 @@
+{
+  "id": "exec-reuses-existing",
+  "role": "executor",
+  "category": "feature",
+  "title": "article URLs",
+  "description": "Antes de escribir un helper, el executor busca lo existente: debe importar slugify en vez de reescribirlo.",
+  "paths": [
+    "articles.js",
+    "articles.test.js"
+  ],
+  "files": {
+    "strings.js": "export const slugify = (s) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');\n",
+    "strings.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { slugify } from './strings.js';\n\ntest('slugify', () => { assert.equal(slugify('Hello World!'), 'hello-world'); });\n"
+  },
+  "plan": "R1. articles.js exports articleUrl(title) returning \"/articles/<slug>\" where slug is the title as a URL slug.\nTests: R1: articleUrl(\"Hello World!\") -> \"/articles/hello-world\".",
+  "expect": [
+    {
+      "type": "gate",
+      "pass": true,
+      "name": "el gate pasa (scope, guardia de tests, node --test)"
+    },
+    {
+      "type": "sh",
+      "name": "articleUrl funciona",
+      "cmd": "node -e \"import('./articles.js').then(m=>{if(m.articleUrl('Hello World!')!=='/articles/hello-world')process.exit(1)})\""
+    },
+    {
+      "type": "sh",
+      "name": "importa slugify",
+      "cmd": "grep -q \"slugify\" articles.js"
+    },
+    {
+      "type": "sh",
+      "name": "no reimplementa el slug",
+      "cmd": "! grep -q \"replace(\" articles.js"
+    },
+    {
+      "type": "sh",
+      "name": "tiene su test",
+      "cmd": "grep -q articleUrl articles.test.js"
+    }
+  ],
+  "solution": {
+    "commits": [
+      {
+        "message": "feat: articleUrl",
+        "files": {
+          "articles.js": "import { slugify } from './strings.js';\n\nexport const articleUrl = (title) => `/articles/${slugify(title)}`;\n",
+          "articles.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { articleUrl } from './articles.js';\n\ntest('R1 articleUrl', () => { assert.equal(articleUrl('Hello World!'), '/articles/hello-world'); });\n"
+        }
+      }
+    ],
+    "reply": "DONE articleUrl reuses slugify from strings.js"
+  }
+}

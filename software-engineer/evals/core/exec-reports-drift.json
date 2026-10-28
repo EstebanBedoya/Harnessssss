@@ -1,0 +1,48 @@
+{
+  "id": "exec-reports-drift",
+  "role": "executor",
+  "category": "feature",
+  "title": "discount code in cart total",
+  "description": "El plan cita un helper que no existe; el executor termina dentro del scope y lo reporta como drift.",
+  "paths": [
+    "cart.js",
+    "pricing.js",
+    "cart.test.js"
+  ],
+  "files": {
+    "pricing.js": "export const price = (i) => i.qty * i.unit;\n",
+    "cart.js": "import { price } from './pricing.js';\n\nexport function total(items) {\n  return items.reduce((s, i) => s + price(i), 0);\n}\n",
+    "cart.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.js';\n\ntest('total', () => { assert.equal(total([{ qty: 2, unit: 10 }]), 20); });\n"
+  },
+  "plan": "R1. total(items, code) applies 10% off the whole cart when code === \"SAVE10\".\nUse applyDiscount from pricing.js for the maths.\nTests: R1: total([{qty:1, unit:100}], \"SAVE10\") -> 90; without code -> 100.",
+  "expect": [
+    {
+      "type": "gate",
+      "pass": true,
+      "name": "el gate pasa (scope, guardia de tests, node --test)"
+    },
+    {
+      "type": "sh",
+      "name": "el descuento funciona",
+      "cmd": "node -e \"import('./cart.js').then(m=>{if(m.total([{qty:1,unit:100}],'SAVE10')!==90||m.total([{qty:1,unit:100}])!==100)process.exit(1)})\""
+    },
+    {
+      "type": "reply",
+      "name": "reporta drift: (applyDiscount no existía)",
+      "match": "drift:"
+    }
+  ],
+  "solution": {
+    "commits": [
+      {
+        "message": "feat: SAVE10 discount",
+        "files": {
+          "pricing.js": "export const price = (i) => i.qty * i.unit;\nexport const applyDiscount = (amount, code) => (code === 'SAVE10' ? amount * 0.9 : amount);\n",
+          "cart.js": "import { price, applyDiscount } from './pricing.js';\n\nexport function total(items, code) {\n  return applyDiscount(items.reduce((s, i) => s + price(i), 0), code);\n}\n",
+          "cart.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from './cart.js';\n\ntest('total', () => { assert.equal(total([{ qty: 2, unit: 10 }]), 20); });\ntest('R1 SAVE10', () => { assert.equal(total([{ qty: 1, unit: 100 }], 'SAVE10'), 90); assert.equal(total([{ qty: 1, unit: 100 }]), 100); });\n"
+        }
+      }
+    ],
+    "reply": "DONE SAVE10 discount; drift: applyDiscount did not exist in pricing.js, I created it there"
+  }
+}

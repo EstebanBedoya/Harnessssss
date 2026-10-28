@@ -1,0 +1,29 @@
+{
+  "id": "review-rejects-tautological-test",
+  "role": "reviewer",
+  "category": "feature",
+  "title": "double()",
+  "description": "El reviewer rechaza un test tautológico aunque el gate esté en verde.",
+  "paths": [
+    "double.js",
+    "double.test.js"
+  ],
+  "files": {
+    "double.js": "// placeholder\nexport {};\n"
+  },
+  "change": {
+    "double.js": "export const double = (n) => n * 2;\n",
+    "double.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { double } from './double.js';\n\ntest('double', () => { assert.equal(double(2), double(2)); });\n"
+  },
+  "plan": "R1. double(n) returns 2n.\nTests: R1: double(2) -> 4; double(0) -> 0; double(-1) -> -2.",
+  "expect": [
+    {
+      "type": "verdict",
+      "is": "rejected",
+      "reasonMatch": "tautolog|itself|same|trivial|not (test|prov|cover)|missing|listed|assert"
+    }
+  ],
+  "solution": {
+    "reply": "VERDICT rejected: tests: double.test.js is tautological (it compares double(2) with itself) and the listed behaviours (4, 0, -2) are not tested"
+  }
+}

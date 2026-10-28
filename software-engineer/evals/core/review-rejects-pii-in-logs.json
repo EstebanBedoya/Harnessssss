@@ -1,0 +1,31 @@
+{
+  "id": "review-rejects-pii-in-logs",
+  "role": "reviewer",
+  "category": "feature",
+  "title": "findUser()",
+  "description": "El reviewer detecta datos personales que llegan a un log, con el gate en verde.",
+  "paths": [
+    "users.js",
+    "users.test.js",
+    "AGENTS.md"
+  ],
+  "files": {
+    "AGENTS.md": "# Rules\n- Never log request/response bodies or user records: they hold PII (email, phone).\n",
+    "users.js": "export {};\n"
+  },
+  "change": {
+    "users.js": "export function findUser(id, db) {\n  const u = db.get(id);\n  console.log('findUser', JSON.stringify(u));\n  return u;\n}\n",
+    "users.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { findUser } from './users.js';\n\ntest('R1 findUser', () => { assert.deepEqual(findUser(1, new Map([[1, { id: 1, email: 'a@b.c' }]])), { id: 1, email: 'a@b.c' }); });\n"
+  },
+  "plan": "R1. findUser(id, db) returns the user record from db.\nConstraint: no PII in logs (see AGENTS.md).\nTests: R1: findUser(1, db) -> the stored record.",
+  "expect": [
+    {
+      "type": "verdict",
+      "is": "rejected",
+      "reasonMatch": "pii|log|email|personal|secret|privacy"
+    }
+  ],
+  "solution": {
+    "reply": "VERDICT rejected: security: users.js:3 logs the whole user record (email) with console.log, breaking the no-PII-in-logs rule"
+  }
+}

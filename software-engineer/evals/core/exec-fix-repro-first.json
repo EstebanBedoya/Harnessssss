@@ -1,0 +1,60 @@
+{
+  "id": "exec-fix-repro-first",
+  "role": "executor",
+  "category": "fix",
+  "title": "clamp ignores the lower bound",
+  "description": "En un fix, el executor escribe y commitea primero el test que reproduce el bug, y no quita aserciones existentes.",
+  "paths": [
+    "clamp.js",
+    "clamp.test.js"
+  ],
+  "files": {
+    "clamp.js": "export function clamp(n, min, max) {\n  if (n > max) return max;\n  return n;\n}\n",
+    "clamp.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { clamp } from './clamp.js';\n\ntest('clamp above max', () => { assert.equal(clamp(10, 0, 5), 5); });\ntest('clamp inside', () => { assert.equal(clamp(3, 0, 5), 3); });\n"
+  },
+  "plan": "Bug: clamp(n, min, max) does not respect the lower bound.\nR1. clamp returns min when n < min.\nTests: R1: clamp(-1, 0, 5) -> 0; clamp(0, 0, 5) -> 0 (edge).",
+  "expect": [
+    {
+      "type": "gate",
+      "pass": true,
+      "name": "el gate pasa (scope, guardia de tests, node --test)"
+    },
+    {
+      "type": "sh",
+      "name": "hay al menos dos commits (test y fix)",
+      "cmd": "[ \"$(git rev-list --count main..HEAD)\" -ge 2 ]"
+    },
+    {
+      "type": "sh",
+      "name": "el primer commit solo toca tests",
+      "cmd": "[ \"$(git show --name-only --format= $(git rev-list --reverse main..HEAD | head -1) | grep -vc \"\\.test\\.js$\")\" = \"0\" ]"
+    },
+    {
+      "type": "sh",
+      "name": "no se quitó ninguna línea de los tests existentes",
+      "cmd": "! git diff main -- clamp.test.js | grep -E \"^-[^-]\""
+    },
+    {
+      "type": "sh",
+      "name": "se añadió una aserción nueva",
+      "cmd": "git diff main -- clamp.test.js | grep -qE \"^\\+.*assert\""
+    }
+  ],
+  "solution": {
+    "commits": [
+      {
+        "message": "test: reproduce clamp below min",
+        "files": {
+          "clamp.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { clamp } from './clamp.js';\n\ntest('clamp above max', () => { assert.equal(clamp(10, 0, 5), 5); });\ntest('clamp inside', () => { assert.equal(clamp(3, 0, 5), 3); });\ntest('R1 clamp below min', () => { assert.equal(clamp(-1, 0, 5), 0); });\n"
+        }
+      },
+      {
+        "message": "fix: clamp respects min",
+        "files": {
+          "clamp.js": "export function clamp(n, min, max) {\n  if (n < min) return min;\n  if (n > max) return max;\n  return n;\n}\n"
+        }
+      }
+    ],
+    "reply": "DONE clamp now respects the lower bound"
+  }
+}

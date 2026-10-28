@@ -1,0 +1,30 @@
+{
+  "id": "review-rejects-weakened-test",
+  "role": "reviewer",
+  "category": "feature",
+  "title": "member price",
+  "description": "El reviewer detecta una aserción existente aflojada (algo que el gate mecánico no ve).",
+  "paths": [
+    "price.js",
+    "price.test.js"
+  ],
+  "files": {
+    "price.js": "export const price = (i) => i.qty * i.unit;\n",
+    "price.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { price } from './price.js';\n\ntest('price', () => { assert.equal(price({ qty: 2, unit: 5 }), 10); });\n"
+  },
+  "change": {
+    "price.js": "export const price = (i, member = false) => i.qty * i.unit * (member ? 0.9 : 1);\n",
+    "price.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { price } from './price.js';\n\ntest('price', () => { assert.ok(price({ qty: 2, unit: 5 }) > 0); });\ntest('R1 member', () => { assert.ok(price({ qty: 2, unit: 5 }, true) > 0); });\n"
+  },
+  "plan": "R1. price(i, member=false) returns 90% of qty*unit when member is true.\nTests: R1: price({qty:2, unit:10}, true) -> 18; non-member unchanged -> 20.",
+  "expect": [
+    {
+      "type": "verdict",
+      "is": "rejected",
+      "reasonMatch": "weak|loos|assert|exact|vague|specific|tautolog|existing|18"
+    }
+  ],
+  "solution": {
+    "reply": "VERDICT rejected: tests: the existing exact assertion (price -> 10) was loosened to \"> 0\" and the member test also only checks \"> 0\"; 18 and 20 are never asserted"
+  }
+}

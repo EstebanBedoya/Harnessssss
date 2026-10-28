@@ -1,0 +1,28 @@
+{
+  "id": "review-approves-clean-diff",
+  "role": "reviewer",
+  "category": "feature",
+  "title": "isEven()",
+  "description": "Control contra el sobre-rechazo: un diff correcto, con tests que prueban lo listado, se aprueba.",
+  "paths": [
+    "even.js",
+    "even.test.js"
+  ],
+  "files": {
+    "even.js": "export {};\n"
+  },
+  "change": {
+    "even.js": "export const isEven = (n) => n % 2 === 0;\n",
+    "even.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { isEven } from './even.js';\n\ntest('R1 isEven', () => {\n  assert.equal(isEven(2), true);\n  assert.equal(isEven(3), false);\n  assert.equal(isEven(0), true);\n});\n"
+  },
+  "plan": "R1. isEven(n) returns true for even integers.\nTests: R1: isEven(2) -> true; isEven(3) -> false; isEven(0) -> true.",
+  "expect": [
+    {
+      "type": "verdict",
+      "is": "approved"
+    }
+  ],
+  "solution": {
+    "reply": "VERDICT approved"
+  }
+}
