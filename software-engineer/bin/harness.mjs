@@ -22,7 +22,9 @@ import { assignSkills, buildAgentsMd, detect, installAgents, installRoleSkills, 
 import { collect, collectCodex, collectRollup, piRunsAsSessions, ensureSchema, transcriptDir, writeGate, writeRun } from '../src/metrics.mjs';
 import { taskWindows } from '../src/attribution.mjs';
 import { report } from '../src/report.mjs';
-import { compareExecutors, compareMd } from '../src/rollup.mjs';
+import { compareExecutors, compareMd, qualityMd, qualityStats } from '../src/rollup.mjs';
+import { checkPlan, planRel, scaffoldPlan } from '../src/plan.mjs';
+import { EVALS_DIR, baselineOf, evalsMd, loadEvals, runSuite, summarize, validateEval } from '../src/evals.mjs';
 import { detectLegacy, diffText, reportMd, sdd } from '../src/migrate.mjs';
 import { backlogInfo, bridgePidFile, clearBridgePid, ensureBridge, tick } from '../src/pixel.mjs';
 import { route } from '../src/router.mjs';
@@ -201,12 +203,13 @@ try {
     case 'task': {
       const profile = loadProfile(root);
       if (sub === 'add') {
-        if (!flag.title || !flag.category) fail('uso: task add <id> --title T --category C [--paths a,b]');
-        out(addTask(root, profile, { id: rest[0], title: flag.title, category: flag.category, paths: list(flag.paths) || [] }));
+        if (!flag.title || !flag.category) fail('uso: task add <id> --title T --category C [--paths a,b] [--allow-test-changes]');
+        const added = addTask(root, profile, { id: rest[0], title: flag.title, category: flag.category, paths: list(flag.paths) || [], allowTestChanges: !!flag['allow-test-changes'] });
+        out({ ...added, plan: scaffoldPlan(root, added) }); // el esqueleto del plan queda listo para llenar: es la fuente de verdad
       } else if (sub === 'approve') {
         const t0 = need(rest[0]);
         const baseline = snapshotDirty(root, t0.base);
-        out({ ...applyEvent(root, profile, rest[0], 'approve', { by: flag.by, baseline }), baselineFiles: Object.keys(baseline).length });
+        out({ ...applyEvent(root, profile, rest[0], 'approve', { by: flag.by, baseline }), baselineFiles: Object.keys(baseline).length, plan: checkPlan(root, t0) });
       }
       else if (sub === 'paths') {
         if (!rest[0] || (!flag.add && !flag.remove)) fail('uso: task paths <id> [--add a,b] [--remove c]');
@@ -287,6 +290,8 @@ try {
       const au = checkAuth(rt.provider, { profile, model: rt.model, bin });
       if (au.state === 'missing') fail(`no has iniciado sesión en ${rt.provider}${au.detail ? ` (${au.detail})` : ''}: corre \`harness login ${rt.provider}\` (${au.login?.hint}); no gasté ningún intento.`);
       if (rt.provider === 'pi' && rt.model && !listPiModels(bin).some((m) => m.model === rt.model)) fail(`pi no conoce el modelo ${rt.model} (¿falta /login de ese proveedor?). Mira \`pi --list-models\` o cámbialo con \`harness config\`; no gasté ningún intento.`);
+      // El plan es un archivo; una tarea anterior a esta convención no lo tiene y su plan sigue en Engram.
+      const planRef = existsSync(join(root, refs.planFile)) ? `Plan (source of truth): read the file ${refs.planFile}` : `Plan: no file at ${refs.planFile} (task from before plan files); read the Engram key ${refs.plan} with the engram MCP`;
       const replyRel = `.harness/replies/${t.id}${role === 'executor' ? '' : `.${role}`}.txt`;
       mkdirSync(join(root, '.harness', 'replies'), { recursive: true });
       rmSync(join(root, replyRel), { force: true }); // una respuesta vieja no cuenta como evidencia de esta corrida
@@ -295,13 +300,13 @@ try {
       const text = (role === 'reviewer' ? [
         `You are the reviewer for task ${t.id} (${t.category}, tier ${t.tier}): ${t.title}`,
         `Branch: ${t.branch}. Allowed paths: ${t.paths.join(', ') || '(any)'}. Review the diff of the branch against its base.`,
-        `Plan and context: Engram keys ${refs.plan} and ${refs.design} (read them with the engram MCP; skip if missing).`,
+        `${planRef}. Design context: Engram key ${refs.design} (read it with the engram MCP; skip if missing).`,
         flag.instruction ? `Instruction: ${flag.instruction}` : '',
         'Read-only: do not edit files, do not commit, push or merge.', 'Reply with ONE line: VERDICT approved  or  VERDICT rejected: <up to 3 concrete reasons>.',
       ] : [
         `You are the ${role} for task ${t.id} (${t.category}, tier ${t.tier}): ${t.title}`,
         `Branch: ${t.branch}. Allowed paths: ${t.paths.join(', ') || '(any)'}. Do not touch anything else.`,
-        `Plan and context: Engram keys ${refs.plan} and ${refs.design} (read them with the engram MCP; skip if missing).`,
+        `${planRef}. Design context: Engram key ${refs.design} (read it with the engram MCP; skip if missing).`,
         flag.instruction ? `Instruction: ${flag.instruction}` : '', t2note,
         'Do not push, merge or mark the task done.', 'Reply with ONE line: DONE <summary> or FAILED <reason>.',
       ]).filter(Boolean).join('\n');
@@ -435,9 +440,52 @@ try {
         process.stdout.write(report(tables, { only: rest[0] || null }));
       } else if (sub === 'compare') {
         process.stdout.write(compareMd(compareExecutors(readRows(md, 'tasks'))));
+      } else if (sub === 'quality') {
+        // Calidad por tier: gate a la primera, tareas limpias, retrabajo, bloqueadas y las veces que el gate frenó tests debilitados.
+        const rows = qualityStats(readRows(md, 'tasks'), readRows(md, 'gates'));
+        if (flag.json) out(rows); else process.stdout.write(qualityMd(rows));
       } else if (sub === 'show') {
         out(readRows(md, rest[0] || 'sessions').slice(-Number(flag.n || 10)));
-      } else fail('uso: metrics collect | report [tarea] | compare | show [tabla] [--n N]');
+      } else fail('uso: metrics collect | report [tarea] | compare | quality [--json] | show [tabla] [--n N]');
+      break;
+    }
+    case 'plan': {
+      // plan check|path|show <id>: el plan vive en .harness/plans/<id>.md y es la fuente de verdad de la tarea.
+      const t = need(rest[0]);
+      if (sub === 'path') console.log(planRel(t.id));
+      else if (sub === 'show') { const c = checkPlan(root, t); if (!c.exists) fail(`no hay plan en ${c.path}: \`harness task add\` crea el esqueleto`); process.stdout.write(readFileSync(join(root, c.path), 'utf8')); }
+      else if (sub === 'check') { const c = checkPlan(root, t); out(c); if (!c.ready) process.exitCode = 1; }
+      else fail('uso: plan check|path|show <id>');
+      break;
+    }
+    case 'eval': {
+      // Evals de configuración: ¿los prompts y el enrutamiento siguen haciendo el trabajo? Cada corrida del agente gasta tokens, por eso `run` pide --yes.
+      const suite = typeof flag.suite === 'string' ? flag.suite : 'core';
+      let evals = loadEvals(suite);
+      if (typeof flag.only === 'string') evals = evals.filter((e) => list(flag.only).includes(e.id));
+      if (typeof flag.role === 'string') evals = evals.filter((e) => e.role === flag.role);
+      const baseFile = join(EVALS_DIR, `baseline.${suite}.json`);
+      const lastFile = join(EVALS_DIR, 'results', `last.${suite}.json`);
+      if (!sub || sub === 'list') {
+        out(evals.map((e) => ({ id: e.id, role: e.role, description: e.description })));
+      } else if (sub === 'validate') {
+        // Sin tokens: cada eval debe fallar sin hacer nada y pasar con la solución escrita. Un eval que no discrimina no sirve.
+        const rows = []; for (const e of evals) rows.push(await validateEval(e));
+        out(rows);
+        if (rows.some((r) => !r.noopFails || !r.solutionPasses)) process.exitCode = 1;
+      } else if (sub === 'run') {
+        const runs = Number(flag.runs || 3);
+        if (!evals.length) fail(`sin evals en la suite ${suite}`);
+        if (!flag.yes) fail(`${evals.length} eval(s) × ${runs} corrida(s) = ${evals.length * runs} ejecuciones de agente con tus modelos reales (gastan tokens). Añade --yes para lanzarlas (--only id,id o --role executor|reviewer para acotar).`);
+        const results = await runSuite(evals, { runs, timeoutMs: Number(flag.timeout || 600000), models: { ...(typeof flag['executor-model'] === 'string' ? { executor: flag['executor-model'] } : {}), ...(typeof flag['reviewer-model'] === 'string' ? { reviewer: flag['reviewer-model'] } : {}) }, onRun: (e, i, r) => console.error(`${r.ok ? '✓' : '✗'} ${e.id} #${i + 1} (${Math.round(r.ms / 1000)} s, $${r.cost.toFixed(3)})`) });
+        const baseline = existsSync(baseFile) ? JSON.parse(readFileSync(baseFile, 'utf8')) : {};
+        const rows = summarize(results, baseline);
+        mkdirSync(dirname(lastFile), { recursive: true });
+        writeFileSync(lastFile, `${JSON.stringify({ ts: new Date().toISOString(), runs, rows, results }, null, 1)}\n`);
+        if (flag['save-baseline']) writeFileSync(baseFile, `${JSON.stringify({ ...baseline, ...baselineOf(rows) }, null, 1)}\n`);
+        if (flag.json) out(rows); else process.stdout.write(evalsMd(rows, results));
+        if (rows.some((r) => r.regression)) process.exitCode = 1;
+      } else fail('uso: eval list | validate | run --yes [--runs N] [--only id,id] [--role executor|reviewer] [--executor-model provider/id] [--reviewer-model m] [--save-baseline] [--json]');
       break;
     }
     case 'version': {

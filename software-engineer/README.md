@@ -51,6 +51,19 @@ Quién decide qué:
 - **El planner** solo planifica y lanza lo que `harness next` indica; no escribe código ni reemplaza a un agente caído.
 - **Si pi falla**, el script reintenta una vez con más esfuerzo y luego pasa la tarea a `blocked`. Cambiar el executor a Claude es una decisión humana.
 
+## Metodología (SDLC nativo de IA)
+
+Los prompts de los agentes siguen las prácticas del manual del SDLC nativo de IA de Anthropic, adaptadas a este harness (Engram en lugar de archivos `intent.md`/`spec.md`/`plan.md`):
+
+- **Intención y requisitos trazables**: el planner captura una `Intent` al inicio del spec, numera los requisitos (`R1…`) y marca preocupaciones y riesgos antes de pedir aprobación. El plan es un artefacto vivo: si el executor reporta `drift:`, se actualiza.
+- **Bucle de retroalimentación**: el executor cierra su propio ciclo con el gate, no debilita tests existentes y en fixes empieza por el test que reproduce el bug. El gate lo hace cumplir: falla con `tests debilitados` si el diff quita aserciones netas, borra un archivo de tests o añade `skip/todo/ignore`. Se permite por tarea (`harness task add … --allow-test-changes`, decisión humana) o por proyecto (`gate.testGuard: false`, `gate.testPaths` para cambiar los patrones).
+- **El plan es un archivo**: `.harness/plans/<tarea>.md` es la fuente de verdad (Intent, requisitos `R1…`, slices, reuse, tests, riesgos, preocupaciones). `harness task add` crea el esqueleto, `harness plan check <tarea>` lo valida (existe, tiene requisitos, tests y riesgos; T0 pide menos), `harness plan show|path <tarea>` lo muestra, y `task approve` repite la validación. El executor y el reviewer lo leen con un solo `Read`; Engram guarda solo un puntero y el resumen. Si `.harness/` se versiona, el historial del plan queda con el código.
+- **Revisión por pasadas**: el reviewer separa `bugs`, `security`, `compliance` (contra el plan) y `tests`, con severidad (solo lo Importante rechaza).
+- **Métricas de calidad**: `harness metrics collect` y luego `harness metrics quality [--json]` muestran por tier el gate a la primera, las tareas limpias (sin fallo del executor, gate rojo, rechazo ni reintento humano), el retrabajo por tarea, el porcentaje de bloqueadas y las veces que el gate frenó tests debilitados o archivos fuera de scope. Salen de `tasks.toon` y `gates.toon`: cero tokens.
+- **Evals de configuración** (`evals/core/*.json`): 9 casos con repos diminutos que prueban que los prompts siguen haciendo su trabajo (el executor empieza el fix por el test que reproduce y no tapa un test roto, reporta `drift:`, reutiliza lo existente; el reviewer rechaza tests tautológicos o aflojados, requisitos sin implementar y PII en logs, y aprueba un diff sano). El juez es el propio gate más comprobaciones del eval, nunca otro LLM. `harness eval validate` comprueba sin gastar tokens que cada eval falla sin hacer nada y pasa con su solución; `harness eval run --yes [--runs 3] [--only id] [--role executor|reviewer] [--save-baseline]` lanza los agentes reales con tu configuración (gasta tokens) y marca REGRESIÓN si la tasa de aprobación cae más de 0.3 frente a `evals/baseline.core.json`. Córrelo tras cambiar `agents/*.md`, el skill, el enrutamiento o el modelo.
+- **Lecciones**: un error repetido dos veces se convierte en una línea de `Known mistakes` en `AGENTS.md`; un incidente deja un test de regresión.
+- **Despliegue**: el deploy nombra el rollback antes de aplicar y compara contra la línea base después.
+
 ## Requisitos
 - node ≥ 20 y pnpm (`brew install pnpm`)
 - Al menos un runner de IA: Claude Code, [pi](https://pi.dev), Codex, OpenCode o Antigravity (`agy`). Con la configuración de fábrica hacen falta Claude Code (planner, reviewer, designer) y pi (executor).

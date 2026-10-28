@@ -1357,3 +1357,118 @@ test('tui: vistas de tareas y en vivo, y el visor de log', () => {
   assert.match(log, /log de pi · 1 eventos · siguiendo/);
   assert.match(log, /🔧 bash go build/);
 });
+
+import { checkTestIntegrity } from '../src/gate.mjs';
+
+test('guardia de tests: quitar aserciones o apagar casos falla; añadir o refactorizar no', () => {
+  const root = tmp(); const g = (...a) => spawnSync('git', a, { cwd: root, encoding: 'utf8' });
+  g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  mkdirSync(join(root, 'src'));
+  const orig = "it('a', () => {\n  expect(f(1)).toBe(2);\n  expect(f(2)).toBe(3);\n});\n";
+  writeFileSync(join(root, 'src/a.test.ts'), orig); writeFileSync(join(root, 'src/a.ts'), 'x');
+  g('add', '-A'); g('commit', '-qm', 'init');
+  const task = { base: 'main', baseline: {} };
+  assert.deepEqual(checkTestIntegrity(root, task).violations, []); // sin cambios
+  writeFileSync(join(root, 'src/a.ts'), 'y');
+  writeFileSync(join(root, 'src/a.test.ts'), `${orig}it('b', () => {\n  expect(f(3)).toBe(4);\n});\n`);
+  assert.deepEqual(checkTestIntegrity(root, task).violations, []); // añadir casos está bien
+  writeFileSync(join(root, 'src/a.test.ts'), "it('a', () => {\n  expect(f(1)).toBe(2);\n});\n");
+  const quita = checkTestIntegrity(root, task).violations;
+  assert.deepEqual(quita.map((v) => v.file), ['src/a.test.ts']); // se perdió una aserción
+  writeFileSync(join(root, 'src/a.test.ts'), "it.skip('a', () => {\n  expect(f(1)).toBe(2);\n  expect(f(2)).toBe(3);\n});\n");
+  assert.match(checkTestIntegrity(root, task).violations[0].why, /skip/);
+  writeFileSync(join(root, 'src/a.test.ts'), "it('a renombrado', () => {\n  expect(f(1)).toBe(2);\n  expect(f(2)).toBe(3);\n});\n");
+  assert.deepEqual(checkTestIntegrity(root, task).violations, []); // renombrar no quita nada
+  unlinkSync(join(root, 'src/a.test.ts'));
+  assert.equal(checkTestIntegrity(root, task).violations.length, 1); // borrar el archivo cuenta
+});
+
+test('guardia de tests: el gate la aplica y se puede permitir por tarea o por perfil', () => {
+  const root = tmp(); const g = (...a) => spawnSync('git', a, { cwd: root, encoding: 'utf8' });
+  g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  writeFileSync(join(root, 'a.test.js'), "test('a', () => {\n  expect(1).toBe(1);\n});\n");
+  g('add', '-A'); g('commit', '-qm', 'init');
+  writeFileSync(join(root, 'a.test.js'), "test('a', () => {});\n");
+  const task = { tier: 'T1', paths: [], base: 'main', baseline: {} };
+  const r = runGate(root, P, task);
+  assert.deepEqual([r.pass, r.reason], [false, 'tests debilitados']);
+  assert.equal(runGate(root, P, { ...task, allowTestChanges: true }).pass, true); // decisión humana por tarea
+  assert.equal(runGate(root, { ...P, gate: { ...P.gate, testGuard: false } }, task).pass, true); // o por proyecto
+});
+
+import { qualityStats, qualityMd } from '../src/rollup.mjs';
+
+test('calidad: gate a la primera, tareas limpias, retrabajo, bloqueadas y guardias, por tier', () => {
+  const t = (task, o = {}) => ({ task, tier: 'T1', status: 'done', exec_failed: 0, gate_fail: 0, rejections: 0, human_retries: 0, ...o });
+  const tasks = [t('a'), t('b', { gate_fail: 1 }), t('c', { rejections: 1, gate_fail: 1 }), t('d', { status: 'blocked' }), t('e', { status: 'proposed' }), t('f', { tier: 'T2' })];
+  const g = (task, ts, pass, reason = 'ok') => ({ task, ts, pass, reason });
+  const gates = [g('a', '1', 'pass'), g('b', '1', 'fail', 'tests debilitados'), g('b', '2', 'pass'), g('c', '1', 'fail', 'exit 1'), g('c', '2', 'pass'), g('d', '1', 'fail', 'scope'), g('f', '1', 'pass')];
+  const [t1, t2] = qualityStats(tasks, gates);
+  assert.equal(t1.tasks, 4); // la propuesta no cuenta
+  assert.equal(t1.done, 3);
+  assert.equal(t1.blocked_pct, 25);
+  assert.equal(t1.gate_first_pct, 25); // solo a pasó a la primera de las 4 con gate
+  assert.equal(t1.clean_pct, 33); // solo a de las 3 cerradas
+  assert.equal(t1.rework, 0.75); // 3 eventos rojos entre 4 tareas
+  assert.deepEqual([t1.test_guard, t1.scope], [1, 1]);
+  assert.deepEqual([t2.tier, t2.gate_first_pct, t2.clean_pct], ['T2', 100, 100]);
+  assert.match(qualityMd([t1, t2]), /menos de 5 tareas/);
+  assert.match(qualityMd([]), /Sin tareas aprobadas/);
+  assert.equal(qualityStats([t('x', { status: 'executing' })], [])[0].gate_first_pct, null); // sin gate todavía: no se inventa un 0 %
+});
+
+import { loadEvals, validateEval, summarize, baselineOf, evalsMd, runSuite, solutionAgent, noopAgent } from '../src/evals.mjs';
+
+test('evals core: cada eval discrimina (falla sin hacer nada y pasa con su solución) sin gastar tokens', async () => {
+  const evals = loadEvals('core');
+  assert.ok(evals.length >= 8);
+  assert.deepEqual(new Set(evals.map((e) => e.role)), new Set(['executor', 'reviewer']));
+  for (const ev of evals) {
+    assert.ok(ev.id && ev.plan && ev.expect?.length && ev.solution, `${ev.id}: faltan campos`);
+    const v = await validateEval(ev);
+    assert.equal(v.noopFails, true, `${ev.id}: pasa sin hacer nada`);
+    assert.equal(v.solutionPasses, true, `${ev.id}: la solución no pasa: ${JSON.stringify(v.failing)}`);
+  }
+});
+
+test('evals: tasa por eval, regresión frente a la línea base y corridas con agentes simulados', async () => {
+  const [ev] = loadEvals('core', undefined).filter((e) => e.id === 'review-approves-clean-diff');
+  const res = await runSuite([ev], { runs: 2, agent: solutionAgent });
+  const rows = summarize(res);
+  assert.deepEqual([rows[0].pass, rows[0].n, rows[0].rate, rows[0].regression], [2, 2, 1, false]);
+  const base = baselineOf(rows);
+  const bad = summarize(await runSuite([ev], { runs: 2, agent: noopAgent }), base);
+  assert.deepEqual([bad[0].pass, bad[0].base, bad[0].regression], [0, 1, true]); // cae de 1 a 0: regresión
+  assert.match(evalsMd(bad, await runSuite([ev], { runs: 1, agent: noopAgent })), /REGRESIÓN/);
+  const ok = summarize(await runSuite([ev], { runs: 2, agent: solutionAgent }), { [ev.id]: { rate: 1, n: 3 } });
+  assert.equal(ok[0].regression, false);
+  assert.equal(summarize(await runSuite([ev], { runs: 1, agent: noopAgent }), {})[0].regression, false); // sin base no hay regresión
+});
+
+import { checkPlan, planRel, scaffoldPlan } from '../src/plan.mjs';
+
+test('plan como archivo: esqueleto al registrar, validación mecánica y referencia en el siguiente paso', () => {
+  const root = tmp();
+  const t1 = { id: 'a1', title: 'Login', category: 'feature', tier: 'T1', paths: ['src/**'] };
+  assert.equal(checkPlan(root, t1).exists, false);
+  assert.deepEqual(scaffoldPlan(root, t1), { created: true, path: '.harness/plans/a1.md' });
+  const c0 = checkPlan(root, t1);
+  assert.equal(c0.ready, false); // el esqueleto vacío no es un plan
+  assert.deepEqual(c0.missing.sort(), ['intent', 'risks', 'tests']);
+  assert.deepEqual(scaffoldPlan(root, t1).created, false); // no pisa un plan ya escrito
+  writeFileSync(join(root, planRel('a1')), [
+    '# Plan: Login', '## Intent', 'Users cannot sign in with Google.', '## Requirements', '- R1. Sign in with Google.', '- R2. Show error on failure.',
+    '## Tests', '- R1: valid token -> session', '- R2: bad token -> 401', '## Risks', 'OAuth callback is the riskiest step.', '## Concerns', 'None',
+  ].join('\n'));
+  const c = checkPlan(root, t1);
+  assert.deepEqual([c.ready, c.requirements, c.concerns], [true, ['R1', 'R2'], 0]);
+  // T0 pide menos: sin tests ni riesgos
+  const t0 = { id: 'd1', title: 'typo', category: 'docs', tier: 'T0', paths: ['docs/**'] };
+  scaffoldPlan(root, t0);
+  writeFileSync(join(root, planRel('d1')), '# Plan\n## Intent\nFix typo.\n## Requirements\n- R1. Fix typo.\n');
+  assert.equal(checkPlan(root, t0).ready, true);
+  // El siguiente paso lleva la ruta del archivo como referencia
+  const b = loadBacklog(root); assert.ok(b);
+  const step = nextStep(P, { ...t1, status: 'approved', attempts: 0, history: [], executor: null, designed: true, ui: false }, { available: ['pi', 'claude'] });
+  assert.equal(step.refs.planFile, '.harness/plans/a1.md');
+});
