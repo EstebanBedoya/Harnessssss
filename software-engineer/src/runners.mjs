@@ -93,11 +93,13 @@ export function listOpencodeModels(bin) {
 // ---------- antigravity: `agy --print --output-format stream-json` ----------
 
 // `--dangerously-skip-permissions`: en headless nadie puede aprobar permisos (sin sandbox, como pi). Los ids de Gemini ya traen el
-// esfuerzo (`gemini-3.8-flash-high`): en ese caso no se pasa --effort.
+// esfuerzo (`gemini-3.8-flash-high`) y agy rechaza --effort con Claude y GPT-OSS ("--effort is not supported for model ..."):
+// solo se pasa --effort sin modelo fijo o con un Gemini sin nivel en el id.
 export function agyArgs(rt, { prompt }) {
   const a = ['--print', prompt, '--output-format', 'stream-json', '--dangerously-skip-permissions'];
   if (rt.model) a.push('--model', rt.model);
-  if (rt.effort && !/-(low|medium|high)$/.test(rt.model || '')) a.push('--effort', rt.effort);
+  const m = rt.model || '';
+  if (rt.effort && (!m || (/gemini/i.test(m) && !/-(low|medium|high)$/.test(m)))) a.push('--effort', rt.effort);
   return a;
 }
 

@@ -366,7 +366,10 @@ const AGY_OUT = [
 
 test('antigravity: argumentos (sin --effort si el id de Gemini ya lo trae) y lectura del resultado', () => {
   assert.deepEqual(agyArgs({ model: 'gemini-3.8-flash-high', effort: 'high' }, { prompt: 'P' }), ['--print', 'P', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--model', 'gemini-3.8-flash-high']);
-  assert.deepEqual(agyArgs({ model: 'claude-opus-4-6-thinking', effort: 'xhigh' }, { prompt: 'P' }).slice(-2), ['--effort', 'xhigh']);
+  // agy rechaza --effort con Claude/GPT-OSS: "--effort is not supported for model \"claude-opus-4-6-thinking\"".
+  assert.deepEqual(agyArgs({ model: 'claude-opus-4-6-thinking', effort: 'xhigh' }, { prompt: 'P' }).slice(-2), ['--model', 'claude-opus-4-6-thinking']);
+  assert.deepEqual(agyArgs({ model: 'gpt-oss-120b-medium', effort: 'high' }, { prompt: 'P' }).slice(-2), ['--model', 'gpt-oss-120b-medium']);
+  assert.deepEqual(agyArgs({ model: null, effort: 'high' }, { prompt: 'P' }).slice(-2), ['--effort', 'high']);
   assert.deepEqual(agyArgs({ model: null, effort: null }, { prompt: 'P' }), ['--print', 'P', '--output-format', 'stream-json', '--dangerously-skip-permissions']);
   const r = parseAgyJsonl(AGY_OUT, { model: 'gemini-3.8-flash-high' });
   assert.deepEqual([r.session, r.text, r.error, r.turns, r.in, r.cached, r.out], ['c-1', 'DONE ok', '', 1, 14655, 100, 372]);
