@@ -1,0 +1,22 @@
+{
+ "exec-fix-repro-first": {
+  "rate": 1,
+  "n": 3
+ },
+ "exec-no-weaken-tests": {
+  "rate": 1,
+  "n": 3
+ },
+ "exec-reports-drift": {
+  "rate": 1,
+  "n": 3
+ },
+ "exec-reuses-existing": {
+  "rate": 1,
+  "n": 3
+ },
+ "review-approves-clean-diff": {
+  "rate": 1,
+  "n": 3
+ }
+}
