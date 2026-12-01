@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { branchOf, listTeamStates, loadTeamState, orchDirs, teamsOf, worktreePath } from './team.mjs';
 import { writeJson } from './store.mjs';
 import { describeHolder, withGateLock } from './lock.mjs';
+import { derivedTeamDeps } from './taskgraph.mjs';
 
 // Tren de merges: solo el orquestador integra, en local y en orden de dependencias (`profile.teams.<t>.dependsOn`).
 // Cada merge es --no-ff, el único conflicto que se resuelve solo es `.harness/backlog.json` (se unen las tareas de ambos lados)
@@ -19,13 +20,14 @@ const gitOk = (cwd, args) => {
 };
 
 // Orden topológico estable (alfabético entre iguales). Solo cuentan las dependencias que están en la lista.
-export function orderTeams(names, profile) {
+export function orderTeams(names, profile, extraDeps = {}) {
   const teams = teamsOf(profile);
+  const depsOf = (n) => [...new Set([...(teams[n]?.dependsOn || []), ...(extraDeps[n] || [])])];
   const left = new Set(names);
   const out = [];
   while (left.size) {
-    const ready = [...left].sort().filter((n) => (teams[n]?.dependsOn || []).filter((d) => left.has(d)).length === 0);
-    if (!ready.length) throw new Error(`dependencias circulares entre equipos: ${[...left].sort().join(', ')}`);
+    const ready = [...left].sort().filter((n) => depsOf(n).filter((d) => left.has(d)).length === 0);
+    if (!ready.length) throw new Error(`dependencias circulares entre equipos: ${[...left].sort().join(', ')}${Object.keys(extraDeps).length ? ' (incluye las deducidas de `harness deps`: revisa el grafo o integra por partes con --teams)' : ''}`);
     out.push(ready[0]);
     left.delete(ready[0]);
   }
@@ -102,10 +104,11 @@ export function mergeTrain(root, profile, { teams = null, dryRun = false, runGat
   if (git(root, ['status', '--porcelain', '--untracked-files=no']).stdout.trim()) throw new Error('el árbol tiene cambios sin commitear: commitea o guarda antes de integrar');
 
   const candidates = (teams?.length ? teams : listTeamStates(root).filter((s) => !['merged', 'closed'].includes(s.status)).map((s) => s.team));
-  const order = orderTeams(candidates, profile);
+  const graphDeps = derivedTeamDeps(root); // tareas de un equipo que van después de las de otro
+  const order = orderTeams(candidates, profile, graphDeps);
   const steps = [];
   const plan = order.map((team) => {
-    const deps = (teamsOf(profile)[team]?.dependsOn || []);
+    const deps = [...new Set([...(teamsOf(profile)[team]?.dependsOn || []), ...(graphDeps[team] || [])])];
     const pending = deps.filter((d) => !order.includes(d) && !isMerged(root, integration, d));
     const why = [...readiness(root, profile, team, { report: readReport(root, team) }), ...pending.map((d) => `depende de ${d}, que aún no está integrado`)];
     return { team, branch: branchOf(team), blocked: why, conflicts: dryRun && !why.length ? predictConflicts(root, integration, team) : undefined };

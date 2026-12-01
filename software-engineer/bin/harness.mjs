@@ -33,6 +33,7 @@ import { addTask, applyEvent, nextStep, setTaskPaths } from '../src/tasks.mjs';
 import { readRows } from '../src/toonfile.mjs';
 import { exploreReuse, reuseCheck } from '../src/reuse.mjs';
 import { reindex } from '../src/graph.mjs';
+import { addDep, analyze, formatGraph, removeDep } from '../src/taskgraph.mjs';
 import { addDecision, formatDecisions, listDecisions } from '../src/decisions.mjs';
 import { formatTrain, mergeTrain } from '../src/merge.mjs';
 import { ATTENTION, formatEvent, formatTeams, teamStatus, teamUp, watchLoop, writeReport } from '../src/team.mjs';
@@ -238,6 +239,7 @@ try {
         // Supervisor: sale al primer evento que pide atención (despierta al orquestador); --follow no sale; --once es una sola vuelta.
         const events = await watchLoop(root, {
           agentList: herdr.inHerdr() ? herdr.agentList : () => null,
+          readyNodes: () => analyze(root).ready,
           intervalMs: Number(flag.interval || 60) * 1000, stallPolls: flag.stall ? Number(flag.stall) : undefined,
           follow: !!flag.follow, once: !!flag.once,
           onEvent: (e) => { if (!flag.json || flag.follow) console.log(flag.json ? JSON.stringify(e) : formatEvent(e)); },
@@ -246,6 +248,22 @@ try {
         else if (!events.length && flag.once) console.log('sin novedades');
         if (events.some((e) => ATTENTION.includes(e.type))) process.exitCode = 3; // 3 = hay algo que atender
       } else fail('uso: team up|status|report|watch');
+      break;
+    }
+    case 'deps': {
+      // Grafo de dependencias entre tareas de distintos equipos (<equipo>/<tarea>). El estado sale del backlog de cada equipo.
+      const profile = loadProfile(root);
+      if (sub === 'add') {
+        if (!rest[0] || !flag.after) fail('uso: deps add <equipo>/<tarea> --after <equipo>/<tarea>,… [--title T]');
+        out(addDep(root, profile, rest[0], { after: list(flag.after), title: typeof flag.title === 'string' ? flag.title : null }));
+      } else if (sub === 'rm') {
+        if (!rest[0]) fail('uso: deps rm <equipo>/<tarea> [--after a/b,…]');
+        out(removeDep(root, rest[0], { after: list(flag.after) }));
+      } else if (sub === 'ready') {
+        const a = analyze(root);
+        show(a.ready, (r) => (r.length ? r.join('\n') : 'nada listo para arrancar'));
+      } else if (sub === 'show' || !sub) show(analyze(root), formatGraph);
+      else fail('uso: deps add|rm|show|ready');
       break;
     }
     case 'decision': {
@@ -608,6 +626,7 @@ try {
   categories | classify <cat> --paths a,b
   task add <id> --title T --category C [--paths a,b] | approve <id> | paths <id> --add a,b --remove c | redesign <id> | event <id> <evento> | list
   team up <equipo…> [--no-herdr] [--base ref] | status | report --status S [--task id] [--gate pass|fail] [--note T] | watch [--once] [--follow] [--interval s] [--stall n] [--json]   equipos de planners en worktrees (los lanza el orquestador)
+  deps add <equipo>/<tarea> --after <equipo>/<tarea>,… [--title T] | rm <nodo> [--after …] | show | ready   grafo de dependencias entre tareas de distintos equipos (olas, ruta crítica, qué puede arrancar)
   decision add --decision T --why T [--alt T] [--kind K] [--by user] [--team T] | list [--team T] [--kind K]   registro de decisiones del orquestador (push/deploy/merge/gasto/borrar datos exigen --by user)
   merge-train [--teams a,b] [--dry-run]       el orquestador integra los equipos listos en orden de dependencias (merge --no-ff, gate tras cada uno, sin push)
   next <id> [--available claude,pi]   siguiente paso (lo consulta el planner)

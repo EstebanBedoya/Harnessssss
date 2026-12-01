@@ -196,10 +196,11 @@ export function formatTeams(rows) {
 //   agent_blocked  su agente espera una aprobación en Herdr
 //   agent_gone     el agente ya no existe en Herdr y el equipo no está cerrado
 //   stalled        el agente lleva N vueltas en idle/done y su reporte sigue en working/launching: se quedó sin avisar
+//   unblocked      una tarea del grafo de dependencias (`harness deps`) quedó lista para arrancar
 //   report         cambió el reporte (estado, tarea o gate); informativo, no despierta al orquestador
 // El estado entre vueltas vive en `watch.json` para que un reinicio no pierda el hilo.
 
-export const ATTENTION = ['ready', 'blocked', 'agent_blocked', 'agent_gone', 'stalled'];
+export const ATTENTION = ['ready', 'blocked', 'agent_blocked', 'agent_gone', 'stalled', 'unblocked'];
 export const STALL_POLLS_DEFAULT = 3;
 
 const watchFile = (root) => join(orchDirs(root).base, 'watch.json');
@@ -238,24 +239,31 @@ export function diffTeams(prev, cur, { stallPolls = STALL_POLLS_DEFAULT, first =
 }
 
 // Una vuelta: lee, compara, guarda el estado y anota los eventos.
-export function watchPoll(root, { agentList = () => null, stallPolls = STALL_POLLS_DEFAULT, stamp = now } = {}) {
+export function watchPoll(root, { agentList = () => null, readyNodes = () => null, stallPolls = STALL_POLLS_DEFAULT, stamp = now } = {}) {
   const o = orchDirs(root);
   mkdirSync(o.base, { recursive: true });
   const saved = readJson(watchFile(root));
   let agents = null; try { agents = agentList(); } catch { /* Herdr no responde: solo se mira el reporte */ }
   const cur = snapshotTeams(root, agents, saved?.teams || {});
   const events = diffTeams(saved?.teams || {}, cur, { stallPolls, first: !saved }).map((e) => ({ ts: stamp(), ...e }));
-  writeJson(watchFile(root), { ts: stamp(), teams: cur });
+  // Tareas que se desbloquean: lo listo ahora y no en la vuelta anterior. La primera vuelta solo toma la foto.
+  let graphReady = saved?.graphReady ?? null;
+  let ready = null; try { ready = readyNodes(); } catch { /* grafo ilegible: se omite */ }
+  if (ready) {
+    if (saved && graphReady) for (const n of ready.filter((x) => !graphReady.includes(x))) events.push({ ts: stamp(), type: 'unblocked', team: n.split('/')[0], detail: n });
+    graphReady = ready;
+  }
+  writeJson(watchFile(root), { ts: stamp(), teams: cur, ...(graphReady ? { graphReady } : {}) });
   if (events.length) writeFileSync(eventsFile(root), events.map((e) => `${JSON.stringify(e)}\n`).join(''), { flag: 'a' });
   return events;
 }
 
 // Bucle del supervisor. Sale en cuanto hay un evento que pide atención (eso despierta al orquestador) salvo `follow`.
-export function watchLoop(root, { agentList, intervalMs = 60000, stallPolls, follow = false, once = false, maxPolls = Infinity, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onEvent = () => {} } = {}) {
+export function watchLoop(root, { agentList, readyNodes, intervalMs = 60000, stallPolls, follow = false, once = false, maxPolls = Infinity, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onEvent = () => {} } = {}) {
   return (async () => {
     const all = [];
     for (let i = 0; i < maxPolls; i++) {
-      const events = watchPoll(root, { agentList, stallPolls });
+      const events = watchPoll(root, { agentList, readyNodes, stallPolls });
       for (const e of events) { all.push(e); onEvent(e); }
       if (once || (!follow && events.some((e) => ATTENTION.includes(e.type)))) break;
       await sleep(intervalMs);
