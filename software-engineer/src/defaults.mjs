@@ -27,7 +27,7 @@ export const DEFAULT_PROFILE = {
   git: { integration: 'develop', deploy: 'main' },
   tiers: { t2: [], t1: [], ui: [] },
   retries: 1,
-  // Equipos de planners (`harness team up`): { backend: { paths: ['apps/api', 'packages/database'] } }. El contrato compartido es del orquestador.
+  // Equipos de planners (`harness team up`): { backend: { paths: ['apps/api'], dependsOn: ['contract'] } } (dependsOn fija el orden de `harness merge-train`). El contrato compartido es del orquestador.
   teams: {},
   orchestrator: { maxTeams: 3 },
   // byTier: { T2: { sandbox: 'danger-full-access' } } para fijar el sandbox o la aprobación por tier

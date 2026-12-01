@@ -124,7 +124,7 @@ export function teamUp(root, profile, names, { hd = null, useHerdr = true, base 
     if (!TEAM_NAME.test(n)) throw new Error(`nombre de equipo inválido: ${n} (minúsculas, números y guiones)`);
     if (!known[n]) throw new Error(`equipo desconocido: ${n}. Defínelo en profile.teams (p. ej. \`harness config set teams.${n}.paths '["apps/${n}"]'\`)`);
   }
-  const active = listTeamStates(root).filter((s) => s.status !== 'closed').map((s) => s.team);
+  const active = listTeamStates(root).filter((s) => !['closed', 'merged'].includes(s.status)).map((s) => s.team);
   const total = new Set([...active, ...names]).size;
   if (total > maxTeams(profile)) throw new Error(`máximo ${maxTeams(profile)} equipos a la vez (hay ${active.length} activos); cierra uno o sube orchestrator.maxTeams`);
   if (useHerdr && !hd?.inHerdr()) throw new Error('hay que correrlo dentro de Herdr (HERDR_ENV=1); o usa --no-herdr para solo preparar el worktree');

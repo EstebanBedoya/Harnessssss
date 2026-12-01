@@ -163,3 +163,109 @@ test('watch: los eventos quedan en events.jsonl y el bucle sale al primer evento
   assert.deepEqual(await watchLoop(root, { agentList: agents('working'), once: true }), []);
   assert.deepEqual(diffTeams({}, { a: { status: 'ready', task: null, gate: null, agent: null, idlePolls: 0 } }, { first: true }).map((e) => e.type), ['ready']);
 });
+
+// ---------- merge-train ----------
+import { mergeBacklogs, mergeTrain, orderTeams, readiness } from '../src/merge.mjs';
+
+const PM = { ...P, gate: { cmd: 'true', timeoutMs: 60000 }, git: { integration: 'main', deploy: 'main' }, teams: { contract: { paths: ['c'] }, backend: { paths: ['b'], dependsOn: ['contract'] }, front: { paths: ['f'], dependsOn: ['contract'] } } };
+const commit = (cwd, file, text, msg) => { writeFileSync(join(cwd, file), text); git(cwd, 'add', file); git(cwd, 'commit', '-q', '-m', msg); };
+const task = (id, status, n = 1) => ({ id, status, history: Array.from({ length: n }, (_, i) => ({ ts: String(i), event: 'e' })) });
+
+// Lanza un equipo, le hace un commit con su tarea `done` y reporta ready.
+function finish(root, team, { file, text = team, backlog = {}, ready = true } = {}) {
+  const wt = worktreePath(root, team);
+  mkdirSync(join(wt, '.harness'), { recursive: true });
+  writeFileSync(join(wt, '.harness', 'backlog.json'), JSON.stringify({ tasks: { [`${team}-1`]: task(`${team}-1`, 'done'), ...backlog } }, null, 2));
+  git(wt, 'add', '-f', '.harness/backlog.json');
+  commit(wt, file || `${team}.txt`, text, `feat: ${team}`);
+  writeReport(wt, { status: ready ? 'ready' : 'working', task: `${team}-1`, gate: 'pass' });
+}
+
+test('merge-train: orden por dependencias y ciclos', () => {
+  assert.deepEqual(orderTeams(['front', 'backend', 'contract'], PM), ['contract', 'backend', 'front']);
+  assert.deepEqual(orderTeams(['front'], PM), ['front'], 'una dependencia fuera de la lista no bloquea el orden');
+  const cyc = { teams: { a: { dependsOn: ['b'] }, b: { dependsOn: ['a'] } } };
+  assert.throws(() => orderTeams(['a', 'b'], cyc), /circulares/);
+});
+
+test('merge-train: backlog.json se une, y una tarea distinta con el mismo historial es conflicto', () => {
+  const m = mergeBacklogs({ tasks: { a: task('a', 'done', 2), c: task('c', 'proposed') } }, { tasks: { b: task('b', 'done'), c: task('c', 'executing', 3) } });
+  assert.deepEqual(Object.keys(m.tasks).sort(), ['a', 'b', 'c']);
+  assert.equal(m.tasks.c.status, 'executing', 'gana el que tiene más historial');
+  assert.throws(() => mergeBacklogs({ tasks: { c: task('c', 'a') } }, { tasks: { c: task('c', 'b') } }), /mismo historial/);
+});
+
+test('merge-train: integra en orden, resuelve backlog.json y no empuja', () => {
+  const root = repo();
+  commit(root, '.gitignore', '', 'chore: base');
+  const hd = { teams: ['contract', 'backend'] };
+  teamUp(root, PM, hd.teams, { useHerdr: false });
+  finish(root, 'contract');
+  finish(root, 'backend');
+  const dry = mergeTrain(root, PM, { dryRun: true });
+  assert.deepEqual(dry.order, ['backend', 'contract'].sort((a, b) => (a === 'contract' ? -1 : 1)));
+  assert.deepEqual(dry.plan.map((p) => p.blocked.length), [0, 0]);
+  assert.equal(git(root, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+  const r = mergeTrain(root, PM, { runGate: () => ({ pass: true, tail: '' }) });
+  assert.equal(r.stopped, null);
+  assert.deepEqual(r.merged.map((m) => m.team), ['contract', 'backend']);
+  assert.deepEqual(r.merged[0].rebase, ['backend']);
+  assert.ok(existsSync(join(root, 'contract.txt')) && existsSync(join(root, 'backend.txt')));
+  const backlog = JSON.parse(readFileSync(join(root, '.harness', 'backlog.json'), 'utf8'));
+  assert.deepEqual(Object.keys(backlog.tasks).sort(), ['backend-1', 'contract-1'], 'las tareas de ambos equipos sobreviven');
+  assert.equal(loadTeamState(root, 'backend').status, 'merged');
+  assert.match(git(root, 'log', '--format=%s', '-3'), /merge: team backend/);
+});
+
+test('merge-train: se detiene en el equipo no listo y en la dependencia sin integrar', () => {
+  const root = repo();
+  teamUp(root, PM, ['contract', 'backend'], { useHerdr: false });
+  finish(root, 'contract', { ready: false });
+  finish(root, 'backend');
+  const r = mergeTrain(root, PM, { runGate: () => ({ pass: true, tail: '' }) });
+  assert.equal(r.stopped.team, 'contract');
+  assert.equal(r.stopped.reason, 'not-ready');
+  assert.deepEqual(r.merged, []);
+  const only = mergeTrain(root, PM, { teams: ['backend'], dryRun: true });
+  assert.match(only.plan[0].blocked.join(), /depende de contract/);
+});
+
+test('merge-train: tarea que no está done en su backlog no se integra', () => {
+  const root = repo();
+  teamUp(root, PM, ['contract'], { useHerdr: false });
+  finish(root, 'contract', { backlog: { 'contract-1': task('contract-1', 'reviewing') } });
+  const why = readiness(root, PM, 'contract', { report: JSON.parse(readFileSync(join(orchDirs(root).reports, 'contract.json'), 'utf8')) });
+  assert.match(why.join(), /solo el script la marca done/);
+});
+
+test('merge-train: conflicto real aborta el merge y deja el árbol limpio; gate rojo se detiene sin deshacer', () => {
+  const root = repo();
+  commit(root, 'shared.txt', 'base\n', 'chore: shared');
+  teamUp(root, PM, ['contract', 'front'], { useHerdr: false });
+  finish(root, 'contract', { file: 'shared.txt', text: 'contract\n' });
+  finish(root, 'front', { file: 'shared.txt', text: 'front\n' });
+  const ok = mergeTrain(root, { ...PM, teams: { ...PM.teams, front: { paths: ['f'] } } }, { runGate: () => ({ pass: true, tail: '' }) });
+  assert.equal(ok.stopped.team, 'front');
+  assert.equal(ok.stopped.reason, 'conflict');
+  assert.ok(ok.stopped.detail.includes('shared.txt'), 'un conflicto real no se resuelve solo aunque backlog.json también choque');
+  assert.equal(git(root, 'status', '--porcelain', '--untracked-files=no'), '');
+  assert.deepEqual(ok.merged.map((m) => m.team), ['contract'], 'lo ya integrado se queda');
+
+  const root2 = repo();
+  teamUp(root2, PM, ['contract'], { useHerdr: false });
+  finish(root2, 'contract');
+  const red = mergeTrain(root2, PM, { runGate: () => ({ pass: false, tail: 'boom' }) });
+  assert.equal(red.stopped.reason, 'gate-failed');
+  assert.match(red.stopped.note, /git reset --hard [0-9a-f]{40}/);
+  assert.ok(existsSync(join(root2, 'contract.txt')), 'el merge se conserva para que el humano decida');
+});
+
+test('merge-train: exige la rama de integración y un árbol limpio', () => {
+  const root = repo();
+  teamUp(root, PM, ['contract'], { useHerdr: false });
+  git(root, 'checkout', '-q', '-b', 'otra');
+  assert.throws(() => mergeTrain(root, PM), /rama de integración/);
+  git(root, 'checkout', '-q', 'main');
+  writeFileSync(join(root, 'a.txt'), 'sucio');
+  assert.throws(() => mergeTrain(root, PM), /sin commitear/);
+});

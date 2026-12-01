@@ -24,7 +24,7 @@ import { taskWindows } from '../src/attribution.mjs';
 import { report } from '../src/report.mjs';
 import { compareExecutors, compareMd, qualityMd, qualityStats } from '../src/rollup.mjs';
 import { checkPlan, planRel, scaffoldPlan } from '../src/plan.mjs';
-import { EVALS_DIR, baselineOf, evalsMd, loadEvals, runSuite, summarize, validateEval } from '../src/evals.mjs';
+import { EVALS_DIR, baselineOf, evalExitCode, evalsMd, loadEvals, runSuite, summarize, validateEval } from '../src/evals.mjs';
 import { detectLegacy, diffText, reportMd, sdd } from '../src/migrate.mjs';
 import { backlogInfo, bridgePidFile, clearBridgePid, ensureBridge, tick } from '../src/pixel.mjs';
 import { route } from '../src/router.mjs';
@@ -33,6 +33,7 @@ import { addTask, applyEvent, nextStep, setTaskPaths } from '../src/tasks.mjs';
 import { readRows } from '../src/toonfile.mjs';
 import { exploreReuse, reuseCheck } from '../src/reuse.mjs';
 import { reindex } from '../src/graph.mjs';
+import { formatTrain, mergeTrain } from '../src/merge.mjs';
 import { ATTENTION, formatEvent, formatTeams, teamStatus, teamUp, watchLoop, writeReport } from '../src/team.mjs';
 import { encode } from '@toon-format/toon';
 
@@ -244,6 +245,13 @@ try {
         else if (!events.length && flag.once) console.log('sin novedades');
         if (events.some((e) => ATTENTION.includes(e.type))) process.exitCode = 3; // 3 = hay algo que atender
       } else fail('uso: team up|status|report|watch');
+      break;
+    }
+    case 'merge-train': {
+      // Integra los equipos listos, en orden de dependencias, con gate después de cada merge. Nunca empuja. Código 3 si se detiene.
+      const r = mergeTrain(root, loadProfile(root), { teams: list(flag.teams), dryRun: !!flag['dry-run'] });
+      show(r, formatTrain);
+      if (r.stopped) process.exitCode = 3;
       break;
     }
     case 'next': {
@@ -489,8 +497,8 @@ try {
       let evals = loadEvals(suite);
       if (typeof flag.only === 'string') evals = evals.filter((e) => list(flag.only).includes(e.id));
       if (typeof flag.role === 'string') evals = evals.filter((e) => e.role === flag.role);
-      const baseFile = join(EVALS_DIR, `baseline.${suite}.json`);
-      const lastFile = join(EVALS_DIR, 'results', `last.${suite}.json`);
+      const baseFile = typeof flag.baseline === 'string' ? resolve(root, flag.baseline) : join(EVALS_DIR, `baseline.${suite}.json`);
+      const lastFile = typeof flag.output === 'string' ? resolve(root, flag.output) : join(EVALS_DIR, 'results', `last.${suite}.json`);
       if (!sub || sub === 'list') {
         out(evals.map((e) => ({ id: e.id, role: e.role, description: e.description })));
       } else if (sub === 'validate') {
@@ -500,17 +508,24 @@ try {
         if (rows.some((r) => !r.noopFails || !r.solutionPasses)) process.exitCode = 1;
       } else if (sub === 'run') {
         const runs = Number(flag.runs || 3);
+        const timeoutMs = Number(flag.timeout || 600000);
+        if (!Number.isInteger(runs) || runs < 1) fail('runs must be a positive integer');
+        if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) fail('timeout must be a positive number');
+        if (lastFile === baseFile) fail('output and baseline must be different files');
         if (!evals.length) fail(`sin evals en la suite ${suite}`);
         if (!flag.yes) fail(`${evals.length} eval(s) × ${runs} corrida(s) = ${evals.length * runs} ejecuciones de agente con tus modelos reales (gastan tokens). Añade --yes para lanzarlas (--only id,id o --role executor|reviewer para acotar).`);
-        const results = await runSuite(evals, { runs, timeoutMs: Number(flag.timeout || 600000), models: { ...(typeof flag['executor-model'] === 'string' ? { executor: flag['executor-model'] } : {}), ...(typeof flag['reviewer-model'] === 'string' ? { reviewer: flag['reviewer-model'] } : {}) }, onRun: (e, i, r) => console.error(`${r.ok ? '✓' : '✗'} ${e.id} #${i + 1} (${Math.round(r.ms / 1000)} s, $${r.cost.toFixed(3)})`) });
+        const results = await runSuite(evals, { runs, timeoutMs, profile: loadProfile(root), models: { ...(typeof flag['executor-model'] === 'string' ? { executor: flag['executor-model'] } : {}), ...(typeof flag['reviewer-model'] === 'string' ? { reviewer: flag['reviewer-model'] } : {}) }, onRun: (e, i, r) => console.error(`${r.status} ${e.id} #${i + 1} (${Math.round(r.ms / 1000)} s, $${r.cost.toFixed(3)})`) });
         const baseline = existsSync(baseFile) ? JSON.parse(readFileSync(baseFile, 'utf8')) : {};
         const rows = summarize(results, baseline);
         mkdirSync(dirname(lastFile), { recursive: true });
-        writeFileSync(lastFile, `${JSON.stringify({ ts: new Date().toISOString(), runs, rows, results }, null, 1)}\n`);
-        if (flag['save-baseline']) writeFileSync(baseFile, `${JSON.stringify({ ...baseline, ...baselineOf(rows) }, null, 1)}\n`);
+        writeFileSync(lastFile, `${JSON.stringify({ schemaVersion: 2, suite, ts: new Date().toISOString(), runs, rows, results }, null, 1)}\n`);
+        if (flag['save-baseline'] && !rows.some((r) => r.errors)) {
+          mkdirSync(dirname(baseFile), { recursive: true });
+          writeFileSync(baseFile, `${JSON.stringify({ ...baseline, ...baselineOf(rows) }, null, 1)}\n`);
+        }
         if (flag.json) out(rows); else process.stdout.write(evalsMd(rows, results));
-        if (rows.some((r) => r.regression)) process.exitCode = 1;
-      } else fail('uso: eval list | validate | run --yes [--runs N] [--only id,id] [--role executor|reviewer] [--executor-model provider/id] [--reviewer-model m] [--save-baseline] [--json]');
+        process.exitCode = evalExitCode(rows);
+      } else fail('uso: eval list | validate | run --yes [--runs N] [--only id,id] [--role executor|reviewer] [--executor-model provider/id] [--reviewer-model m] [--output file] [--baseline file] [--save-baseline] [--json]');
       break;
     }
     case 'version': {
@@ -581,6 +596,7 @@ try {
   categories | classify <cat> --paths a,b
   task add <id> --title T --category C [--paths a,b] | approve <id> | paths <id> --add a,b --remove c | redesign <id> | event <id> <evento> | list
   team up <equipo…> [--no-herdr] [--base ref] | status | report --status S [--task id] [--gate pass|fail] [--note T] | watch [--once] [--follow] [--interval s] [--stall n] [--json]   equipos de planners en worktrees (los lanza el orquestador)
+  merge-train [--teams a,b] [--dry-run]       el orquestador integra los equipos listos en orden de dependencias (merge --no-ff, gate tras cada uno, sin push)
   next <id> [--available claude,pi]   siguiente paso (lo consulta el planner)
   route <rol> --tier T1 --attempt 0 --executor pi|claude
   gate <id>                           corre el gate y mueve el estado
