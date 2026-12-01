@@ -65,6 +65,11 @@ export const PRICES = {
   'claude-sonnet-5-5': { in: 2, out: 10, cache_read: 0.2 },
   'claude-haiku-5-5': { in: 0.1, out: 0.5, cache_read: 0.01 }, // hasta 100.000 tokens de prompt; sobre eso 0.5 / 2.5 / 0.05
   'claude-haiku-4-5': { in: 1, out: 5, cache_read: 0.1 },
+  // SUPUESTO (2026-12-01): ids que aparecen en los transcripts y no estaban en la tabla; se valoran como su hermano 5.5 / 4.5 hasta tener el precio oficial.
+  // `claude-fable-5-1` NO está: sin precio conocido no se inventa; sale cost_est vacío en vez de un número falso.
+  'claude-opus-5': { in: 4, out: 20, cache_read: 0.2 },
+  'claude-sonnet-5': { in: 2, out: 10, cache_read: 0.2 },
+  'claude-haiku-4-5-20251001': { in: 1, out: 5, cache_read: 0.1 },
   'gpt-6.1-sol': { in: 2, out: 10, cache_read: 0.1 },
   _cache_write_mult: { '5m': 1.25, '1h': 2 },
 };

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { matches } from '../src/glob.mjs';
 import { classify } from '../src/classify.mjs';
 import { route } from '../src/router.mjs';
-import { DEFAULT_PROFILE } from '../src/defaults.mjs';
+import { DEFAULT_PROFILE, PRICES } from '../src/defaults.mjs';
 import { addTask, applyEvent, nextStep } from '../src/tasks.mjs';
 import { loadBacklog, loadProfile } from '../src/store.mjs';
 import { parseTranscript, costOf, collect } from '../src/metrics.mjs';
@@ -1471,4 +1471,15 @@ test('plan como archivo: esqueleto al registrar, validación mecánica y referen
   const b = loadBacklog(root); assert.ok(b);
   const step = nextStep(P, { ...t1, status: 'approved', attempts: 0, history: [], executor: null, designed: true, ui: false }, { available: ['pi', 'claude'] });
   assert.equal(step.refs.planFile, '.harness/plans/a1.md');
+});
+
+// ---------- precios ----------
+
+test('PRICES: los ids de transcripts conocidos tienen precio y fable-5-1 no se inventa', () => {
+  const u = { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6 };
+  assert.equal(costOf('claude-opus-5', u), costOf('claude-opus-5-5', u));
+  assert.equal(costOf('claude-sonnet-5', u), costOf('claude-sonnet-5-5', u));
+  assert.equal(costOf('claude-haiku-4-5-20251001', u), costOf('claude-haiku-4-5', u));
+  assert.equal(costOf('claude-fable-5-1', u), null);
+  assert.ok(!('claude-fable-5-1' in PRICES));
 });
