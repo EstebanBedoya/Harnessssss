@@ -65,6 +65,7 @@ export function freeAgentName(name, { get = (n) => herdr(['agent', 'get', n]), r
   return true;
 }
 
+export const agentList = () => herdr(['agent', 'list']).result?.agents ?? [];
 export const agentGet = (name) => herdr(['agent', 'get', name]);
 export const agentRead = (name, lines = 80, source = 'recent-unwrapped') =>
   herdr(['agent', 'read', name, '--source', source, '--lines', String(lines)], { json: false });

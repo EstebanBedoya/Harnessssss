@@ -187,3 +187,83 @@ export function formatTeams(rows) {
   const w = Math.max(...rows.map((r) => r.team.length), 6);
   return rows.map((r) => `${r.team.padEnd(w)}  ${String(r.status).padEnd(9)} ${String(r.task ?? '—').padEnd(16)} gate:${String(r.gate ?? '—').padEnd(5)} ${r.branch}${r.note ? `  · ${r.note}` : ''}`).join('\n');
 }
+
+// ---------- Supervisor: eventos tipados en vez de oler markdown ----------
+//
+// Cada vuelta compara el estado de cada equipo (su reporte y su agente en Herdr) con la vuelta anterior y emite eventos:
+//   ready          el equipo reporta `ready` (atender: revisar y mergear)
+//   blocked        el equipo reporta `blocked` (decide el orquestador o el usuario)
+//   agent_blocked  su agente espera una aprobación en Herdr
+//   agent_gone     el agente ya no existe en Herdr y el equipo no está cerrado
+//   stalled        el agente lleva N vueltas en idle/done y su reporte sigue en working/launching: se quedó sin avisar
+//   report         cambió el reporte (estado, tarea o gate); informativo, no despierta al orquestador
+// El estado entre vueltas vive en `watch.json` para que un reinicio no pierda el hilo.
+
+export const ATTENTION = ['ready', 'blocked', 'agent_blocked', 'agent_gone', 'stalled'];
+export const STALL_POLLS_DEFAULT = 3;
+
+const watchFile = (root) => join(orchDirs(root).base, 'watch.json');
+const eventsFile = (root) => join(orchDirs(root).base, 'events.jsonl');
+
+// agents: lista de `herdr agent list` (con `name` y `agent_status`) o null si Herdr no está disponible.
+export function snapshotTeams(root, agents, prev = {}) {
+  const o = orchDirs(root);
+  const snap = {};
+  for (const s of listTeamStates(root)) {
+    const r = readJson(join(o.reports, `${s.team}.json`));
+    const a = agents ? agents.find((x) => x.name === s.agent) : null;
+    const agent = agents ? (a ? a.agent_status : (s.pane ? 'gone' : null)) : null;
+    const status = r?.status ?? s.status;
+    const idle = agent === 'idle' || agent === 'done';
+    const waiting = status === 'working' || status === 'launching';
+    snap[s.team] = { status, task: r?.task ?? null, gate: r?.gate ?? null, agent, idlePolls: idle && waiting ? (prev[s.team]?.idlePolls ?? 0) + 1 : 0 };
+  }
+  return snap;
+}
+
+export function diffTeams(prev, cur, { stallPolls = STALL_POLLS_DEFAULT, first = false } = {}) {
+  const ev = [];
+  const push = (type, team, detail) => ev.push({ type, team, detail });
+  for (const [team, c] of Object.entries(cur)) {
+    const p = prev?.[team];
+    const was = (k) => (first ? undefined : p?.[k]);
+    if (c.status === 'ready' && was('status') !== 'ready') push('ready', team, `${c.task ?? '—'} gate:${c.gate ?? '—'}`);
+    if (c.status === 'blocked' && was('status') !== 'blocked') push('blocked', team, c.task ?? '—');
+    if (c.agent === 'blocked' && was('agent') !== 'blocked') push('agent_blocked', team, 'espera una aprobación en Herdr');
+    if (c.agent === 'gone' && was('agent') !== 'gone') push('agent_gone', team, 'el agente ya no está en Herdr');
+    if (c.idlePolls >= stallPolls && (p?.idlePolls ?? 0) < stallPolls) push('stalled', team, `${c.idlePolls} vueltas ${c.agent} con el reporte en ${c.status}`);
+    if (!first && p && (p.status !== c.status || p.task !== c.task || p.gate !== c.gate) && !['ready', 'blocked'].includes(c.status)) push('report', team, `${c.status} ${c.task ?? '—'} gate:${c.gate ?? '—'}`);
+  }
+  return ev;
+}
+
+// Una vuelta: lee, compara, guarda el estado y anota los eventos.
+export function watchPoll(root, { agentList = () => null, stallPolls = STALL_POLLS_DEFAULT, stamp = now } = {}) {
+  const o = orchDirs(root);
+  mkdirSync(o.base, { recursive: true });
+  const saved = readJson(watchFile(root));
+  let agents = null; try { agents = agentList(); } catch { /* Herdr no responde: solo se mira el reporte */ }
+  const cur = snapshotTeams(root, agents, saved?.teams || {});
+  const events = diffTeams(saved?.teams || {}, cur, { stallPolls, first: !saved }).map((e) => ({ ts: stamp(), ...e }));
+  writeJson(watchFile(root), { ts: stamp(), teams: cur });
+  if (events.length) writeFileSync(eventsFile(root), events.map((e) => `${JSON.stringify(e)}\n`).join(''), { flag: 'a' });
+  return events;
+}
+
+// Bucle del supervisor. Sale en cuanto hay un evento que pide atención (eso despierta al orquestador) salvo `follow`.
+export function watchLoop(root, { agentList, intervalMs = 60000, stallPolls, follow = false, once = false, maxPolls = Infinity, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), onEvent = () => {} } = {}) {
+  return (async () => {
+    const all = [];
+    for (let i = 0; i < maxPolls; i++) {
+      const events = watchPoll(root, { agentList, stallPolls });
+      for (const e of events) { all.push(e); onEvent(e); }
+      if (once || (!follow && events.some((e) => ATTENTION.includes(e.type)))) break;
+      await sleep(intervalMs);
+    }
+    return all;
+  })();
+}
+
+export function formatEvent(e) {
+  return `${e.ts.slice(11, 19)}  ${e.type.padEnd(13)} ${e.team}${e.detail ? `  ${e.detail}` : ''}`;
+}

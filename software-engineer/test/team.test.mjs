@@ -98,3 +98,68 @@ test('initialPrompt: nombra política, brief, carpetas y la regla de no empujar 
   assert.match(p, /briefs\/wallet\.md/);
   assert.match(p, /blocked/);
 });
+
+// ---------- supervisor ----------
+import { ATTENTION, diffTeams, formatEvent, watchLoop, watchPoll } from '../src/team.mjs';
+
+const agents = (status, name = 'planner-backend') => () => [{ name, agent_status: status }, { name: 'otro', agent_status: 'working' }];
+const launched = () => { const root = repo(); teamUp(root, P, ['backend'], { hd: fakeHerdr() }); return root; };
+
+test('watch: la primera vuelta solo avisa de lo que ya pide atención', () => {
+  const root = launched();
+  writeReport(worktreePath(root, 'backend'), { status: 'blocked', task: 't1', note: 'contrato' });
+  const ev = watchPoll(root, { agentList: agents('working') });
+  assert.deepEqual(ev.map((e) => e.type), ['blocked']);
+  assert.deepEqual(watchPoll(root, { agentList: agents('working') }), [], 'sin cambios no repite');
+});
+
+test('watch: report informa pero no despierta; ready sí', () => {
+  const root = launched();
+  const wt = worktreePath(root, 'backend');
+  watchPoll(root, { agentList: agents('working') });
+  writeReport(wt, { status: 'working', task: 't1' });
+  const a = watchPoll(root, { agentList: agents('working') });
+  assert.deepEqual(a.map((e) => e.type), ['report']);
+  assert.ok(!a.some((e) => ATTENTION.includes(e.type)));
+  writeReport(wt, { status: 'ready', task: 't1', gate: 'pass' });
+  const b = watchPoll(root, { agentList: agents('idle') });
+  assert.deepEqual(b.map((e) => e.type), ['ready']);
+  assert.match(formatEvent(b[0]), /ready\s+backend/);
+});
+
+test('watch: agente bloqueado, desaparecido y atascado', () => {
+  const root = launched();
+  watchPoll(root, { agentList: agents('working') });
+  assert.deepEqual(watchPoll(root, { agentList: agents('blocked') }).map((e) => e.type), ['agent_blocked']);
+  assert.deepEqual(watchPoll(root, { agentList: () => [] }).map((e) => e.type), ['agent_gone']);
+  // atascado: idle con el reporte en working durante N vueltas, y solo se avisa una vez
+  const r2 = launched();
+  const types = [];
+  for (let i = 0; i < 5; i++) types.push(...watchPoll(r2, { agentList: agents('idle'), stallPolls: 3 }).map((e) => e.type));
+  assert.deepEqual(types, ['stalled']);
+});
+
+test('watch: idle con el reporte en ready o blocked no es atasco; sin Herdr solo mira reportes', () => {
+  const root = launched();
+  writeReport(worktreePath(root, 'backend'), { status: 'ready', task: 't1', gate: 'pass' });
+  const types = [];
+  for (let i = 0; i < 5; i++) types.push(...watchPoll(root, { agentList: agents('idle'), stallPolls: 2 }).map((e) => e.type));
+  assert.deepEqual(types, ['ready']);
+  const r2 = launched();
+  assert.deepEqual(watchPoll(r2, { agentList: () => { throw new Error('herdr caído'); } }), []);
+});
+
+test('watch: los eventos quedan en events.jsonl y el bucle sale al primer evento de atención', async () => {
+  const root = launched();
+  const wt = worktreePath(root, 'backend');
+  let polls = 0;
+  const sleep = async () => { if (++polls === 2) writeReport(wt, { status: 'ready', task: 't1', gate: 'pass' }); };
+  const seen = [];
+  const events = await watchLoop(root, { agentList: agents('working'), sleep, onEvent: (e) => seen.push(e.type) });
+  assert.deepEqual(events.map((e) => e.type), ['ready']);
+  assert.equal(polls, 2);
+  const lines = readFileSync(join(orchDirs(root).base, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((l) => l.type), ['ready']);
+  assert.deepEqual(await watchLoop(root, { agentList: agents('working'), once: true }), []);
+  assert.deepEqual(diffTeams({}, { a: { status: 'ready', task: null, gate: null, agent: null, idlePolls: 0 } }, { first: true }).map((e) => e.type), ['ready']);
+});

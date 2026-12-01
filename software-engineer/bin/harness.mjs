@@ -33,7 +33,7 @@ import { addTask, applyEvent, nextStep, setTaskPaths } from '../src/tasks.mjs';
 import { readRows } from '../src/toonfile.mjs';
 import { exploreReuse, reuseCheck } from '../src/reuse.mjs';
 import { reindex } from '../src/graph.mjs';
-import { formatTeams, teamStatus, teamUp, writeReport } from '../src/team.mjs';
+import { ATTENTION, formatEvent, formatTeams, teamStatus, teamUp, watchLoop, writeReport } from '../src/team.mjs';
 import { encode } from '@toon-format/toon';
 
 // Parser mínimo: positionals + --flag valor / --flag.
@@ -232,7 +232,18 @@ try {
       else if (sub === 'report') {
         if (!flag.status) fail('uso: team report --status working|ready|blocked|idle [--task id] [--gate pass|fail] [--verdict V] [--note T] [--team T]');
         out(writeReport(root, { status: flag.status, task: flag.task || null, gate: flag.gate || null, verdict: flag.verdict || null, note: flag.note === true ? '' : flag.note || '', team: flag.team || null }));
-      } else fail('uso: team up|status|report');
+      } else if (sub === 'watch') {
+        // Supervisor: sale al primer evento que pide atención (despierta al orquestador); --follow no sale; --once es una sola vuelta.
+        const events = await watchLoop(root, {
+          agentList: herdr.inHerdr() ? herdr.agentList : () => null,
+          intervalMs: Number(flag.interval || 60) * 1000, stallPolls: flag.stall ? Number(flag.stall) : undefined,
+          follow: !!flag.follow, once: !!flag.once,
+          onEvent: (e) => { if (!flag.json || flag.follow) console.log(flag.json ? JSON.stringify(e) : formatEvent(e)); },
+        });
+        if (flag.json && !flag.follow) out(events);
+        else if (!events.length && flag.once) console.log('sin novedades');
+        if (events.some((e) => ATTENTION.includes(e.type))) process.exitCode = 3; // 3 = hay algo que atender
+      } else fail('uso: team up|status|report|watch');
       break;
     }
     case 'next': {
@@ -569,7 +580,7 @@ try {
   init [--apply] [--force] [--yes]    detecta el proyecto y propone .harness/profile.json; con --apply abre el asistente de runners/modelos
   categories | classify <cat> --paths a,b
   task add <id> --title T --category C [--paths a,b] | approve <id> | paths <id> --add a,b --remove c | redesign <id> | event <id> <evento> | list
-  team up <equipo…> [--no-herdr] [--base ref] | status | report --status S [--task id] [--gate pass|fail] [--note T]   equipos de planners en worktrees (los lanza el orquestador)
+  team up <equipo…> [--no-herdr] [--base ref] | status | report --status S [--task id] [--gate pass|fail] [--note T] | watch [--once] [--follow] [--interval s] [--stall n] [--json]   equipos de planners en worktrees (los lanza el orquestador)
   next <id> [--available claude,pi]   siguiente paso (lo consulta el planner)
   route <rol> --tier T1 --attempt 0 --executor pi|claude
   gate <id>                           corre el gate y mueve el estado
