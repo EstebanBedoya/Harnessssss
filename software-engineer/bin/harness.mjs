@@ -33,6 +33,7 @@ import { addTask, applyEvent, nextStep, setTaskPaths } from '../src/tasks.mjs';
 import { readRows } from '../src/toonfile.mjs';
 import { exploreReuse, reuseCheck } from '../src/reuse.mjs';
 import { reindex } from '../src/graph.mjs';
+import { addDecision, formatDecisions, listDecisions } from '../src/decisions.mjs';
 import { formatTrain, mergeTrain } from '../src/merge.mjs';
 import { ATTENTION, formatEvent, formatTeams, teamStatus, teamUp, watchLoop, writeReport } from '../src/team.mjs';
 import { encode } from '@toon-format/toon';
@@ -245,6 +246,16 @@ try {
         else if (!events.length && flag.once) console.log('sin novedades');
         if (events.some((e) => ATTENTION.includes(e.type))) process.exitCode = 3; // 3 = hay algo que atender
       } else fail('uso: team up|status|report|watch');
+      break;
+    }
+    case 'decision': {
+      // Registro de decisiones: `add` (el orquestador, o un planner desde su worktree) y `list`. push/deploy/merge/gasto/borrar datos exigen --by user.
+      const profile = loadProfile(root);
+      if (sub === 'add') {
+        const row = addDecision(root, profile, { decision: flag.decision, why: flag.why, alternative: flag.alt || null, kind: flag.kind || 'other', status: flag.status || 'approved', by: flag.by || null, team: flag.team || null, ref: flag.ref || null });
+        show(row, (d) => `${d.id} registrada (${d.kind}, ${d.status}, ${d.by})${d.notify?.length ? `\navisa a: ${d.notify.join(', ')} antes de que sigan` : ''}`);
+      } else if (sub === 'list' || !sub) show(listDecisions(root, { team: flag.team || null, kind: flag.kind || null, status: flag.status || null, limit: flag.limit ? Number(flag.limit) : null }), formatDecisions);
+      else fail('uso: decision add --decision T --why T [--alt T] [--kind K] [--status approved|proposed|rejected] [--by user] [--team T] [--ref path] | list [--team T] [--kind K] [--status S] [--limit N]');
       break;
     }
     case 'merge-train': {
@@ -597,6 +608,7 @@ try {
   categories | classify <cat> --paths a,b
   task add <id> --title T --category C [--paths a,b] | approve <id> | paths <id> --add a,b --remove c | redesign <id> | event <id> <evento> | list
   team up <equipo…> [--no-herdr] [--base ref] | status | report --status S [--task id] [--gate pass|fail] [--note T] | watch [--once] [--follow] [--interval s] [--stall n] [--json]   equipos de planners en worktrees (los lanza el orquestador)
+  decision add --decision T --why T [--alt T] [--kind K] [--by user] [--team T] | list [--team T] [--kind K]   registro de decisiones del orquestador (push/deploy/merge/gasto/borrar datos exigen --by user)
   merge-train [--teams a,b] [--dry-run]       el orquestador integra los equipos listos en orden de dependencias (merge --no-ff, gate tras cada uno, sin push)
   next <id> [--available claude,pi]   siguiente paso (lo consulta el planner)
   route <rol> --tier T1 --attempt 0 --executor pi|claude

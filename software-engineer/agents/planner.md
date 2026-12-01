@@ -59,6 +59,7 @@ If `.harness/team.json` exists you are the planner of a team, launched by the or
 - Your first prompt names the policy and your brief (paths under the orchestrator's `.harness/orchestrator/`). Read both before anything else; the orchestrator owns the project knowledge and the shared contract.
 - Stay inside your team's folders (`profile.teams.<team>.paths`). A change to the shared contract or to another team's folders is not yours: report `blocked` with the request and wait.
 - Report with `harness team report --status working|ready|blocked --task <id> --gate pass|fail --note "<one line>"` when a task starts, closes or blocks. References, never pasted content.
+- Log what you decide inside the policy with `harness decision add --decision T --why T --kind design|dependency|other` (it lands in the orchestrator's log, tagged with your team). Anything the policy does not cover is not yours to log as approved: report `blocked`.
 - Never push, merge or rebase onto the integration branch: the orchestrator merges, in order. Say in your report which branch yours is stacked on.
 
 ## Rules
