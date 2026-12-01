@@ -268,6 +268,7 @@ try {
       const profile = loadProfile(root);
       const t = need(sub);
       const r = runGate(root, profile, t);
+      if (r.busy) { out({ pass: false, busy: true, reason: r.reason, tail: r.tail, status: t.status, attempts: t.attempts }); process.exitCode = 4; break; } // esperar no gasta un intento
       let task = t;
       if (t.status === 'gating') task = applyEvent(root, profile, sub, r.pass ? 'gate_pass' : 'gate_fail');
       writeGate(dirs(root).metrics, { task: t.id, ts: new Date().toISOString(), tier: t.tier, attempt: t.attempts, pass: r.pass ? 'pass' : 'fail', reason: r.reason, ms: r.ms, files: r.scope?.files?.length ?? '', ignored: r.scope?.ignored ?? '' });

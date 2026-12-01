@@ -23,7 +23,8 @@ export const CATEGORIES = {
 export const DEFAULT_PROFILE = {
   version: 1,
   // typecheckCmd (opcional): p. ej. 'pnpm tsc --noEmit', porque `next build` no revisa los .spec.ts
-  gate: { cmd: null, timeoutMs: 600000 },
+  // lock: un solo gate a la vez entre los worktrees del repo (false lo apaga); lockWaitMs: cuánto espera su turno (por defecto timeoutMs)
+  gate: { cmd: null, timeoutMs: 600000, lock: true },
   git: { integration: 'develop', deploy: 'main' },
   tiers: { t2: [], t1: [], ui: [] },
   retries: 1,

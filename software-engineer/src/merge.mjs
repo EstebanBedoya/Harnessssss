@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { branchOf, listTeamStates, loadTeamState, orchDirs, teamsOf, worktreePath } from './team.mjs';
 import { writeJson } from './store.mjs';
+import { describeHolder, withGateLock } from './lock.mjs';
 
 // Tren de merges: solo el orquestador integra, en local y en orden de dependencias (`profile.teams.<t>.dependsOn`).
 // Cada merge es --no-ff, el único conflicto que se resuelve solo es `.harness/backlog.json` (se unen las tareas de ambos lados)
@@ -80,7 +81,9 @@ const isMerged = (root, integration, team) => git(root, ['merge-base', '--is-anc
 const defaultGate = (root, profile) => {
   if (!profile.gate?.cmd) return { pass: false, tail: 'sin gate configurado (gate.cmd)' };
   const cmd = [profile.gate.cmd, profile.gate.typecheckCmd].filter(Boolean).join(' && ');
-  const r = spawnSync(cmd, { cwd: root, shell: true, encoding: 'utf8', timeout: profile.gate.timeoutMs });
+  const locked = withGateLock(root, profile, () => spawnSync(cmd, { cwd: root, shell: true, encoding: 'utf8', timeout: profile.gate.timeoutMs }), { label: `merge-train ${root}`, onWait: (h) => console.error(`gate: esperando a ${describeHolder(h)}…`) });
+  if (!locked.ran) return { pass: false, tail: `gate ocupado: ${describeHolder(locked.holder)}` };
+  const r = locked.result;
   return { pass: r.status === 0, tail: `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-15).join('\n') };
 };
 

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { matches } from './glob.mjs';
+import { describeHolder, withGateLock } from './lock.mjs';
 
 // El designer guarda sus archivos en design/: no son parte del scope del código pero tampoco una violación.
 export const DESIGN_PATHS = ['design/**'];
@@ -104,7 +105,12 @@ export function runGate(root, profile, task) {
   const t0 = Date.now();
   // typecheckCmd: `next build` no revisa los specs; un `tsc --noEmit` opcional del perfil sí. T2: pasos extra, por ejemplo aplicar la migración a la base de pruebas.
   const cmd = [profile.gate.cmd, profile.gate.typecheckCmd, task.tier === 'T2' && profile.gate.t2Cmd].filter(Boolean).join(' && ');
-  const r = spawnSync(cmd, { cwd: root, shell: true, encoding: 'utf8', timeout: profile.gate.timeoutMs });
+  // Un solo gate a la vez entre los worktrees del repo (comparten Postgres, Redis, puertos). Esperar no cuenta como fallo.
+  const locked = withGateLock(root, profile, () => spawnSync(cmd, { cwd: root, shell: true, encoding: 'utf8', timeout: profile.gate.timeoutMs }), {
+    label: root, onWait: (h) => console.error(`gate: esperando a ${describeHolder(h)}…`),
+  });
+  if (!locked.ran) return { pass: false, busy: true, reason: 'gate ocupado', ms: Date.now() - t0, tail: `otro gate lo tiene: ${describeHolder(locked.holder)}; vuelve a intentarlo`, scope };
+  const r = locked.result;
   const out = `${r.stdout || ''}${r.stderr || ''}`.trim().split('\n').slice(-15).join('\n');
-  return { pass: r.status === 0, reason: r.status === 0 ? 'ok' : `exit ${r.status}`, ms: Date.now() - t0, tail: out, scope };
+  return { pass: r.status === 0, reason: r.status === 0 ? 'ok' : `exit ${r.status}`, ms: Date.now() - t0 - locked.waitedMs, waitedMs: locked.waitedMs, tail: out, scope };
 }
