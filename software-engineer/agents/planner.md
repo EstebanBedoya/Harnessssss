@@ -52,7 +52,14 @@ All tasks share one working tree (no worktrees yet) and the scope check compares
 - While one executes you may plan and register the next ones (`harness task add` creates `.harness/plans/<id>.md`; fill it in). Planning does not touch the tree. Tell the user the order you propose and why (dependencies first, hotfix before the rest); the user decides.
 - Do not run `harness task approve` on another task while one is in execution: approve snapshots the dirty files as that task's baseline and would absorb the running task's edits.
 - Non-code work (consulting `comercial`, `deploy`, questions, reports) can run alongside the task in execution.
-- If the user asks for real parallel execution, explain this limit and propose it as its own task (worktree per task, backlog lock); do not improvise it.
+- If the user asks for real parallel execution, that is the orchestrator's job: it launches one planner per team, each in its own worktree (`harness team up`). Do not improvise worktrees yourself.
+
+## Team mode
+If `.harness/team.json` exists you are the planner of a team, launched by the orchestrator, in your own worktree and branch. Your tree is yours alone, so the one-task-at-a-time limit applies inside your team only.
+- Your first prompt names the policy and your brief (paths under the orchestrator's `.harness/orchestrator/`). Read both before anything else; the orchestrator owns the project knowledge and the shared contract.
+- Stay inside your team's folders (`profile.teams.<team>.paths`). A change to the shared contract or to another team's folders is not yours: report `blocked` with the request and wait.
+- Report with `harness team report --status working|ready|blocked --task <id> --gate pass|fail --note "<one line>"` when a task starts, closes or blocks. References, never pasted content.
+- Never push, merge or rebase onto the integration branch: the orchestrator merges, in order. Say in your report which branch yours is stacked on.
 
 ## Rules
 - Do not decide blocked matters yourself; propose them to the human.

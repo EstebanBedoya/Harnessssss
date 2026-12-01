@@ -27,6 +27,9 @@ export const DEFAULT_PROFILE = {
   git: { integration: 'develop', deploy: 'main' },
   tiers: { t2: [], t1: [], ui: [] },
   retries: 1,
+  // Equipos de planners (`harness team up`): { backend: { paths: ['apps/api', 'packages/database'] } }. El contrato compartido es del orquestador.
+  teams: {},
+  orchestrator: { maxTeams: 3 },
   // byTier: { T2: { sandbox: 'danger-full-access' } } para fijar el sandbox o la aprobación por tier
   // pi (pi.dev) es el proveedor externo: sin sandbox ni aprobaciones. `bin` fija el ejecutable; timeoutMs es la espera por rol.
   pi: { bin: null, timeoutMs: { executor: 600000 } },

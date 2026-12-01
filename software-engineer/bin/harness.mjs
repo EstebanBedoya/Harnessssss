@@ -33,6 +33,7 @@ import { addTask, applyEvent, nextStep, setTaskPaths } from '../src/tasks.mjs';
 import { readRows } from '../src/toonfile.mjs';
 import { exploreReuse, reuseCheck } from '../src/reuse.mjs';
 import { reindex } from '../src/graph.mjs';
+import { formatTeams, teamStatus, teamUp, writeReport } from '../src/team.mjs';
 import { encode } from '@toon-format/toon';
 
 // Parser mínimo: positionals + --flag valor / --flag.
@@ -219,6 +220,19 @@ try {
       else if (sub === 'event') out(applyEvent(root, profile, rest[0], rest[1], { provider: flag.provider }));
       else if (sub === 'list') out(Object.values(loadBacklog(root).tasks).map((t) => ({ id: t.id, category: t.category, tier: t.tier, status: t.status, attempts: t.attempts })));
       else fail('uso: task add|approve|paths|redesign|event|list');
+      break;
+    }
+    case 'team': {
+      const profile = loadProfile(root);
+      if (sub === 'up') {
+        if (!rest.length) fail('uso: team up <equipo…> [--no-herdr] [--base ref]');
+        const r = teamUp(root, profile, rest, { hd: herdr, useHerdr: !flag['no-herdr'], base: flag.base || null });
+        show(r, (rows) => rows.map((t) => `${t.team}: ${t.status} · ${t.branch} · ${t.worktree}${t.prompt ? `\n--- prompt ---\n${t.prompt}` : ''}`).join('\n'));
+      } else if (sub === 'status' || sub === 'list') show(teamStatus(root), formatTeams);
+      else if (sub === 'report') {
+        if (!flag.status) fail('uso: team report --status working|ready|blocked|idle [--task id] [--gate pass|fail] [--verdict V] [--note T] [--team T]');
+        out(writeReport(root, { status: flag.status, task: flag.task || null, gate: flag.gate || null, verdict: flag.verdict || null, note: flag.note === true ? '' : flag.note || '', team: flag.team || null }));
+      } else fail('uso: team up|status|report');
       break;
     }
     case 'next': {
@@ -555,6 +569,7 @@ try {
   init [--apply] [--force] [--yes]    detecta el proyecto y propone .harness/profile.json; con --apply abre el asistente de runners/modelos
   categories | classify <cat> --paths a,b
   task add <id> --title T --category C [--paths a,b] | approve <id> | paths <id> --add a,b --remove c | redesign <id> | event <id> <evento> | list
+  team up <equipo…> [--no-herdr] [--base ref] | status | report --status S [--task id] [--gate pass|fail] [--note T]   equipos de planners en worktrees (los lanza el orquestador)
   next <id> [--available claude,pi]   siguiente paso (lo consulta el planner)
   route <rol> --tier T1 --attempt 0 --executor pi|claude
   gate <id>                           corre el gate y mueve el estado

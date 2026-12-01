@@ -27,6 +27,9 @@ export function startAgent(name, kind, pane, nativeArgs = [], { tries = 20, dela
 export const prompt = (name, text, timeoutMs = 300000) =>
   herdr(['agent', 'prompt', name, text, '--wait', '--timeout', String(timeoutMs)]);
 
+// Envía el prompt sin esperar a que termine: para planners de equipo, que trabajan durante horas.
+export const promptAsync = (name, text) => herdr(['agent', 'prompt', name, text], { json: false });
+
 // Codex puede mostrar diálogos de arranque. Solo se contesta uno, y por defecto de forma conservadora:
 //  - "Hooks need review": se elige "continuar sin confiar" (solo esa sesión).
 //  - Cualquier otro diálogo (confiar en la carpeta, actualizar, etc.) NO se contesta: confiar en una carpeta o aceptar
