@@ -61,6 +61,16 @@ test('team up: relanzar reutiliza el worktree y la rama', () => {
   assert.match(again[0].prompt, /planner del equipo "front"/);
 });
 
+test('team up: no adopta un worktree que está en otra rama ni deja marcas', () => {
+  const root = repo();
+  const wt = worktreePath(root, 'wallet');
+  mkdirSync(join(wt, '..'), { recursive: true });
+  git(root, 'worktree', 'add', wt, '-b', 'feat/otra');
+  assert.throws(() => teamUp(root, P, ['wallet'], { useHerdr: false }), /feat\/otra.*team\/wallet/);
+  assert.ok(!existsSync(join(wt, '.harness', 'team.json')));
+  assert.equal(loadTeamState(root, 'wallet'), null);
+});
+
 test('team up: rechaza equipos desconocidos, nombres raros y pasarse del máximo', () => {
   const root = repo();
   assert.throws(() => teamUp(root, P, ['nada'], { useHerdr: false }), /equipo desconocido/);

@@ -89,6 +89,11 @@ export function prepareWorktree(root, profile, team, { base = null } = {}) {
     if (branchExists(root, branch)) git(root, ['worktree', 'add', wt, branch]);
     else git(root, ['worktree', 'add', wt, '-b', branch, ...(base ? [base] : [])]);
     created = true;
+  } else {
+    // Un worktree ajeno (otra rama) no se adopta en silencio: el planner trabajaría sobre trabajo que no es del equipo.
+    const r = spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: wt, encoding: 'utf8' });
+    const cur = r.status === 0 ? r.stdout.trim() : null;
+    if (cur !== branch) throw new Error(`${wt} ya existe y ${cur ? `está en la rama ${cur}` : 'no es un worktree de git'}, no en ${branch}: usa otro nombre de equipo, o cambia de rama / quita ese worktree tú`);
   }
   // `.harness/` puede no estar versionado: el worktree necesita el mismo perfil que el proyecto.
   const wtProfile = dirs(wt).profile;
